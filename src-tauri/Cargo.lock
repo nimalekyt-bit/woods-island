@@ -3812,6 +3812,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rrule"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "720acfb4980b9d8a6a430f6d7a11933e701ebbeba5eee39cc9d8c5f932aaff74"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "log",
+ "regex",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6333,7 +6346,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "woods-island"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6347,6 +6360,7 @@ dependencies = [
  "quick-xml 0.37.5",
  "reqwest 0.12.28",
  "rqrr",
+ "rrule",
  "rusqlite",
  "rustfft",
  "rustls",

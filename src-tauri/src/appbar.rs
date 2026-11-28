@@ -95,7 +95,8 @@ fn height(value: f64, scale: f64, zoom: f64, capsule: bool) -> i32 {
         as i32
 }
 fn config(service: &Service, settings: &Value) -> Result<Config, String> {
-    let monitor = surface_monitor::selected(settings["monitor"].as_str().unwrap_or_default())?;
+    let active = service.owner.active_monitor.lock().ok().and_then(|monitor| monitor.clone());
+    let monitor = surface_monitor::selected(active.as_deref().unwrap_or_else(|| settings["monitor"].as_str().unwrap_or_default()))?;
     let value = *service
         .pill_height
         .lock()
@@ -329,6 +330,11 @@ fn apply(hwnd: HWND, data: &WindowData) {
     if settings["notchBar"] != true {
         let changed = remove(hwnd, data);
         publish(data, None, "setting", None, changed);
+        return;
+    }
+    if matches!(settings["positionMode"].as_str(), Some("bottom" | "taskbar")) {
+        let changed = remove(hwnd, data);
+        publish(data, None, "position", None, changed);
         return;
     }
     let config = match config(&data.service, &settings) {

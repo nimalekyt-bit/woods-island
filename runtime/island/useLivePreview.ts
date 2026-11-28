@@ -77,7 +77,7 @@ export function useLivePreview(enabled: boolean) {
       if (!alive) return;
       store.setState({audio: value.audio, battery: value.battery, caps: value.capsLock, layoutCode: value.layout, vdesk: value.vdesk, privacy: value.privacy, license: freeLicense});
       if (!shelfObserved) store.setState({shelf: value.shelf});
-      if (!mediaObserved) {media.update(value.media); media.seed(value.media, value.cover);}
+      if (!mediaObserved) media.seed(value.media ? normalizeMedia(value.media) : null, value.cover);
       setReady(true);
     }).catch(() => {if (alive) setError(true);});
     void invoke('peripherals_get', {}).then(peripherals => {if (alive) store.setState({peripherals});}).catch(() => {});

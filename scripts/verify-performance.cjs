@@ -20,6 +20,7 @@ const reportPath = path.resolve(process.env.WOODS_PERF_REPORT || path.join(root,
 const reverseOrder = process.env.WOODS_PERF_ORDER === 'candidate-first';
 const ownedAudio = process.env.WOODS_PERF_GSMTC_FIXTURE === '1';
 const originalBaseline = process.env.WOODS_PERF_ORIGINAL === '1';
+const holidayEffects = process.env.WOODS_PERF_HOLIDAY === '1';
 async function audioAction(action) {
   const state=await(await fetch('http://127.0.0.1:9550/state')).json();
   assert.equal(state.kind,'woods-owned-eq-player','Only the owned QA audio player may be controlled');
@@ -50,7 +51,7 @@ async function run(label,source) {
   await fs.mkdir(scratchRoot,{recursive:true});
   const directory=await fs.mkdtemp(path.join(scratchRoot,`woods-perf-${label}-`)),data=path.join(directory,'data');await fs.mkdir(data);
   const exe=path.join(directory,original?'island.exe':'woods-island.exe');await fs.copyFile(source,exe);
-  await fs.writeFile(path.join(data,'settings.json'),JSON.stringify({firstRun:false,style:'capsule',theme:'dark',scale:100,characterMusic:'liquid',layoutNotice:false,capsNotice:false,volumeNotice:false,offsetX:hidden?10000:0,showPeripherals:peripheralComparison?label==='candidate':true,peripheralAlerts:false,autostart:false,obsStatus:false,showClock:true,clockSeconds:false,character:'liquid',liquidWith:false,liquidSpectrum:true,lyrics:false,mediaPill:'normal',checkUpdates:false,moduleWeather:false,autoHide:false,hideInFullscreen:false}));
+  await fs.writeFile(path.join(data,'settings.json'),JSON.stringify({firstRun:false,style:'capsule',theme:'dark',scale:100,characterMusic:'liquid',layoutNotice:false,capsNotice:false,volumeNotice:false,offsetX:hidden?10000:0,showPeripherals:peripheralComparison?label==='candidate':true,peripheralAlerts:false,autostart:false,obsStatus:false,showClock:true,clockSeconds:false,character:'liquid',liquidWith:false,liquidSpectrum:true,lyrics:false,mediaPill:'normal',checkUpdates:false,moduleWeather:false,autoHide:false,hideInFullscreen:false,...(holidayEffects?{snow:'on',snowFall:true,snowCap:true,snowScreen:false,garland:'wave',reducedMotion:'full'}:{})}));
   if(original){
     const create=spawnSync('python',['-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)"); c.execute("INSERT INTO kv VALUES(?,?)",("settings",open(sys.argv[2],encoding="utf-8").read())); c.commit(); c.close()',path.join(data,'island.db'),path.join(data,'settings.json')],{windowsHide:true,encoding:'utf8'});
     assert.equal(create.status,0,create.stderr);
@@ -76,7 +77,10 @@ async function run(label,source) {
   await client.invoke('media_pick',{id:selectedApp});
   await pause(8000);
   await client.evaluate(`(async()=>{window.__perfEvents={};window.__perfAudio={peakLevel:0,peakBand:0};for(const event of ['media:update','media:bands','media:level','downloads:update','agents:update','controls:changed','peripherals:update']){window.__perfEvents[event]=0;const handler=window.__TAURI_INTERNALS__.transformCallback(message=>{window.__perfEvents[event]++;if(event==='media:level'&&Number.isFinite(message.payload))window.__perfAudio.peakLevel=Math.max(window.__perfAudio.peakLevel,message.payload);if(event==='media:bands'&&Array.isArray(message.payload))for(const band of message.payload)if(Number.isFinite(band))window.__perfAudio.peakBand=Math.max(window.__perfAudio.peakBand,band);});await window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event,target:{kind:'Any'},handler});}})()`);
-  const result={sha256:createHash('sha256').update(await fs.readFile(source)).digest('hex'),sourceKind:original?'original':'woods',signal,scenarios:{}};
+  const result={sha256:createHash('sha256').update(await fs.readFile(source)).digest('hex'),version:(await client.invoke('bootstrap'))?.version ?? null,sourceKind:original?'original':'woods',signal,scenarios:{}};
+  if(holidayEffects){
+    assert(await client.evaluate('!!document.querySelector("[data-holiday-effects] canvas")'),'Holiday canvas must be rendered for both builds');
+  }
   if(peripheralComparison) {
     const snapshot=await client.invoke('peripherals_get');
     if(label==='baseline')assert.equal(snapshot.revision,0,'Disabled peripheral scanner must not run');
@@ -161,7 +165,7 @@ async function run(label,source) {
   else{previous=await run('baseline',baseline);current=await run('candidate',candidate);}
   const report={date:new Date().toISOString(),logicalProcessors:os.cpus().length,windowHidden:hidden,peripheralComparison,method:'Sequential isolated profiles. Peripheral comparison uses the same executable with polling disabled/enabled. Idle is a forced paused connector fixture, music is playing metadata, paused follows music. CPU sums the native app and descendants observed by the sampler; short-lived scanners can fall between samples and require separate measurement. The existing Windows audio output is only observed; this harness never changes playback, volume, device or personal profile. Hidden mode measures a hidden HUD and must not be reported as visible-HUD performance.',baseline:previous,candidate:current,frontendExceptions:exceptions};
   await fs.mkdir(path.dirname(reportPath), { recursive:true });
-  report.ownedGsmtcFixture=ownedAudio;report.originalBaseline=originalBaseline;
+  report.ownedGsmtcFixture=ownedAudio;report.originalBaseline=originalBaseline;report.holidayEffects=holidayEffects;
   if(ownedAudio)report.method='Sequential isolated profiles with an owned Edge GSMTC session, the same 48 kHz tone sequence and unchanged output/master volume. Only the QA audio element is paused/reset. Each app uses the same selected media source. CPU/RAM sum the native process and its WebView2 descendants; the independent player is excluded. Contour intervals measure actual SVG mutations, not compositor FPS. Short-lived processes can fall between samples.';
   report.order=reverseOrder?['candidate','baseline']:['baseline','candidate'];
   await fs.writeFile(reportPath,JSON.stringify(report,null,2)+'\n');

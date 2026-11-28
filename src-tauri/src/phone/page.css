@@ -1043,3 +1043,23 @@ footer p {
     transition: none;
   }
 }
+.pair-link-form {
+  margin: 12px 0;
+  color: var(--ink, #f2f2f7);
+  font-size: 13px;
+}
+.pair-link-form div {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.pair-link-form input, .pair-link-form button {
+  min-height: 42px;
+  border: 1px solid #ffffff20;
+  border-radius: 12px;
+  padding: 0 10px;
+  color: inherit;
+  background: #ffffff12;
+}
+.pair-link-form input { min-width: 0; flex: 1; font-size: 16px; }
+.pair-link-form button { background: #8ea2ff26; }

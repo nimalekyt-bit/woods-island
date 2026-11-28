@@ -2,6 +2,24 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {loadTypeScript:load}=require('./load-runtime-typescript.cjs');
 const {contourY,publishLiquidContour,readLiquidContour,clearLiquidContour}=load('runtime/characters/liquid-contour.ts');
 const {garlandPoints,garlandBrightness}=load('runtime/holidays/garland.ts');
+const {snowCapPaths,SNOW_CAP_HEIGHT}=load('runtime/holidays/snow-cap.ts');
+test('Snow follows the shoulders and leaves room for the garland across pill sizes',()=>{
+  for(const [width,corner] of [[120,15],[350,22],[680,32]]) {
+    const alone=snowCapPaths(width,corner,1,false);
+    const lit=snowCapPaths(width,corner,1,true);
+    assert.notEqual(alone.body,lit.body);
+    assert(lit.rim.startsWith('M')&&lit.grain.includes('h'));
+    for(const paths of [alone,lit,snowCapPaths(width,corner,3,true)]){
+      assert(paths.body.endsWith('Z'));
+      const points=[...paths.body.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(([,x,y])=>[Number(x),Number(y)]);
+      assert(points.length>15);
+      assert(points.every(([x,y])=>x>=-2&&x<=width+2&&y>=-5&&y<SNOW_CAP_HEIGHT));
+      assert.equal(points[0][0],0,'Snow begins at the left shoulder tangent');
+      assert(points.some(([x,y])=>x>=width&&y>=corner+6),'Snow reaches the right shoulder tangent');
+      assert(points.some(([x,y])=>x>corner&&x<width-corner&&y<0),'The crown rises above the pill');
+    }
+  }
+});
 test('Garland follows both sides and closes only the capsule top at small and expanded sizes',()=>{
  for(const [w,h] of [[150,30],[368,44],[680,336]])for(const capsule of [false,true]){
   const points=garlandPoints(w,h,capsule);assert(points.length>8);

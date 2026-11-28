@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-/// Two metadata reads for players which publish a thumbnail without a new event.
+/// Bounded metadata reads for players which publish a thumbnail without a new event.
 /// No timer remains after success, exhaustion, or a change to a non-GSMTC source.
 pub struct CoverRetry {
     key: String,
@@ -8,7 +8,10 @@ pub struct CoverRetry {
     next: usize,
     active: bool,
 }
-const DELAYS: [Duration; 2] = [Duration::from_millis(400), Duration::from_millis(1200)];
+const DELAYS: [Duration; 5] = [
+    Duration::from_millis(150), Duration::from_millis(450), Duration::from_millis(1200),
+    Duration::from_millis(2800), Duration::from_millis(5600),
+];
 impl Default for CoverRetry {
     fn default() -> Self {
         Self {
@@ -51,18 +54,15 @@ impl CoverRetry {
 mod tests {
     use super::*;
     #[test]
-    fn retries_twice_then_sleeps_even_if_events_keep_arriving() {
+    fn retries_on_schedule_then_sleeps_even_if_events_keep_arriving() {
         let now = Instant::now();
         let mut r = CoverRetry::default();
         r.observe("a", true, now);
-        assert!(!r.take_due(now + Duration::from_millis(399)));
-        assert!(r.take_due(now + DELAYS[0]));
-        r.observe("a", true, now + Duration::from_millis(800));
-        assert_eq!(
-            r.wait(now + Duration::from_millis(800)),
-            Some(Duration::from_millis(400))
-        );
-        assert!(r.take_due(now + DELAYS[1]));
+        assert!(!r.take_due(now + Duration::from_millis(149)));
+        for delay in DELAYS {
+            r.observe("a", true, now + delay);
+            assert!(r.take_due(now + delay));
+        }
         r.observe("a", true, now + Duration::from_secs(10));
         assert_eq!(r.wait(now + Duration::from_secs(10)), None);
     }
@@ -74,8 +74,8 @@ mod tests {
         r.observe("a", false, now);
         assert_eq!(r.wait(now), None);
         r.observe("b", true, now + Duration::from_secs(1));
-        assert!(!r.take_due(now + Duration::from_millis(1200)));
-        assert!(r.take_due(now + Duration::from_millis(1400)));
+        assert!(!r.take_due(now + Duration::from_millis(1149)));
+        assert!(r.take_due(now + Duration::from_millis(1150)));
         r.observe("", false, now + Duration::from_secs(2));
         assert_eq!(r.wait(now + Duration::from_secs(2)), None);
     }

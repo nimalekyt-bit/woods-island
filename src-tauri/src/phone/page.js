@@ -33,6 +33,8 @@
     ],
     footer: ["Woods Island", "Woods Island"],
     disconnect: ["Отключить", "Disconnect"],
+    pairLink: ["Вставь ссылку из Полки на ПК", "Paste the link from the shelf on your PC"],
+    pairSubmit: ["Подключить", "Connect"],
     pending: [
       "Подтверди телефон на компьютере",
       "Approve this phone on the computer",
@@ -157,7 +159,7 @@
   };
   const t = (key) => strings[key]?.[lang === "ru" ? 0 : 1] || key;
   const element = (id) => document.getElementById(id);
-  const code = location.hash.slice(1);
+  let code = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
   document.documentElement.lang = lang;
   for (const node of document.querySelectorAll("[data-i18n]"))
@@ -177,6 +179,7 @@
   });
 
   const storageKey = "woods-phone-capability:" + location.host;
+  const disconnectedKey = storageKey + ":disconnected";
   const legacyKey = "woods-phone-capability";
   const loadTicket = () => {
     try {
@@ -214,6 +217,8 @@
   };
 
   let ticket = loadTicket();
+  let resumeAllowed = true;
+  try { resumeAllowed = localStorage.getItem(disconnectedKey) !== "1"; } catch {}
   let linked = false,
     polling = false,
     upload = null,
@@ -329,6 +334,7 @@
     element("connection-detail").textContent = t(detail);
     document.querySelector(".connection").dataset.state = state;
     element("connection-detail").hidden = state === "connected";
+    element("pair-link-form").hidden = Boolean(ticket) || state === "connected" || title === "connecting";
   };
   const isRevoked = (codeValue) =>
     [
@@ -368,7 +374,7 @@
           ...options.headers,
         },
         cache: "no-store",
-        credentials: "omit",
+        credentials: "same-origin",
         signal: controller.signal,
       });
       const data = await response.json();
@@ -381,6 +387,16 @@
     } finally {
       clearTimeout(timeout);
     }
+  }
+  async function resumeFromCookie() {
+    if (!resumeAllowed) return false;
+    const state = await api("/resume", { headers: { "X-Woods-Phone-Resume": "1" } });
+    const session = state.status === "known"
+      ? await api("/reconnect", { method: "POST", headers: { "X-Woods-Phone-Resume": "1" } })
+      : state;
+    if (!session.ticket) return null;
+    saveTicket(session.ticket);
+    return session.status || "approved";
   }
   function renderSent() {
     const host = element("sent-list");
@@ -482,9 +498,20 @@
       upload
     )
       return;
-    if (!ticket) return;
     polling = true;
     try {
+      const resumed = ticket ? null : await resumeFromCookie();
+      if (resumed === "pending") {
+        reconnecting = false;
+        void start();
+        return;
+      }
+      if (!ticket) {
+        reconnecting = false;
+        setConnected(false);
+        connection("disconnected", "disconnectedDetail", "pending");
+        return;
+      }
       const data = await api("/state");
       consecutivePollErrors = 0;
       reconnecting = false;
@@ -668,6 +695,8 @@
   element("disconnect").addEventListener("click", async () => {
     stopped = true;
     reconnecting = false;
+    resumeAllowed = false;
+    try { localStorage.setItem(disconnectedKey, "1"); } catch {}
     upload?.abort();
     try {
       await api("/disconnect", { method: "POST", body: "" });
@@ -677,13 +706,38 @@
     renderOffers([]);
     connection("disconnected", "disconnectedDetail", "pending");
   });
+  const onReturn = () => {
+    if (!document.hidden && !ticket && resumeAllowed && !starting) {
+      stopped = false;
+      void start();
+    } else { void poll(); }
+  };
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
-      void poll();
+      onReturn();
       if (activeMode === "remote") void pollRemote();
     }
   });
+  window.addEventListener("pageshow", onReturn);
   setInterval(() => void poll(), 2000);
+  window.addEventListener("online", () => void poll());
+
+  element("pair-link-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = element("pair-link");
+    let link;
+    try { link = new URL(input.value); } catch {}
+    if (!link || link.origin !== location.origin || !["/phone/", "/phone/app"].includes(link.pathname) ||
+        !/^#[0-9a-f]{64}$/.test(link.hash)) {
+      message(t("expired"), true);
+      return;
+    }
+    code = link.hash.slice(1);
+    input.value = "";
+    stopped = false;
+    hideDisconnectBanner();
+    void start();
+  });
 
   element("disconnect-retry")?.addEventListener("click", () => {
     consecutivePollErrors = 0;
@@ -856,11 +910,25 @@
   element("remote-t15")?.addEventListener("click", () => void remoteAction({ action: "timer_start", minutes: 15 }));
   element("remote-t25")?.addEventListener("click", () => void remoteAction({ action: "timer_start", minutes: 25, label: "Фокус" }));
   element("remote-treset")?.addEventListener("click", () => void remoteAction({ action: "timer_reset" }));
+  let starting = false;
   async function start() {
+    if (starting) return;
+    starting = true;
     setConnected(false);
     connection("connecting", "pendingDetail", "pending");
     try {
+      if (ticket) {
+        try {
+          const data = await api("/approval");
+          if (data.status === "approved" || data.status === "pending") code = "";
+        } catch (error) {
+          if (!isRevoked(error.code)) throw error;
+          forget();
+        }
+      }
       if (code) {
+        resumeAllowed = true;
+        try { localStorage.removeItem(disconnectedKey); } catch {}
         const device = /iPad/i.test(navigator.userAgent)
           ? "iPad"
           : /iPhone/i.test(navigator.userAgent)
@@ -876,6 +944,12 @@
           body: JSON.stringify({ token: code, device }),
         });
         saveTicket(data.ticket);
+        code = "";
+      }
+      if (!ticket && await resumeFromCookie() === "approved") {
+        reconnecting = true;
+        await poll();
+        return;
       }
       if (!ticket) {
         connection("disconnected", "disconnectedDetail", "error");
@@ -901,23 +975,30 @@
             return;
           }
           // Transient error (e.g. Woods Island restarting): keep saved ticket and keep retrying!
-          reconnecting = true;
           connection("reconnecting", "reconnectingDetail", "reconnecting");
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      if (reconnecting) return;
-      forget();
-      connection("disconnected", "disconnectedDetail", "error");
+      if (!stopped && ticket) {
+        reconnecting = true;
+        connection("reconnecting", "reconnectingDetail", "reconnecting");
+        void poll();
+      }
     } catch (error) {
-      if (isRevoked(error.code) || code) {
+      if (isRevoked(error.code)) {
+        code = "";
         forget();
         connection("disconnected", "disconnectedDetail", "error");
         message(error.code ? errorMessage(error) : t("network"), true);
-      } else {
+      } else if (ticket || resumeAllowed && !code) {
         reconnecting = true;
         connection("reconnecting", "reconnectingDetail", "reconnecting");
+      } else {
+        connection("disconnected", "disconnectedDetail", "error");
+        message(t("network"), true);
       }
+    } finally {
+      starting = false;
     }
   }
   void start();

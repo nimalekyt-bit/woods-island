@@ -87,7 +87,7 @@ export function UpdateSettings({ version, autoDownload, checkUpdates, save, Row,
 }
 
 const modules: Record<string,{name:[string,string]; icon:ComponentType<{size?:number}>; section?:string}> = {
-  media:{name:['Музыка Windows','Windows media'],icon:Music2},yandex:{name:['Яндекс Музыка','Yandex Music'],icon:Music2},
+  media:{name:['Музыка Windows','Windows media'],icon:Music2},yandex:{name:['Локальный медиамост','Local media bridge'],icon:Music2,section:'events'},
   ai:{name:['ИИ','AI'],icon:Sparkles,section:'ai'},obs:{name:['OBS Studio','OBS Studio'],icon:Video,section:'events'},
   speech:{name:['Диктовка','Dictation'],icon:Music2,section:'voice'},stt:{name:['Диктовка','Dictation'],icon:Music2,section:'voice'},
   ffmpeg:{name:['Запись MP4 / GIF','MP4 / GIF recording'],icon:Video},webview:{name:['Интерфейс','App interface'],icon:Monitor},

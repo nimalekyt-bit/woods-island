@@ -10,12 +10,12 @@ async function verifyPhoneBrowser({directory} = {}) {
   const mobile = path.join(root,'src-tauri/src/phone');
   let approved = false, receivedText = '', acknowledgments = 0, uploads = 0, aborted = 0, holdUpload = false;
   const ticket = 'b'.repeat(64), name = '<img src=x onerror=window.phoneXss=true>.txt';
-  const server = await createServer({root,configFile:false,logLevel:'error',server:{host:'127.0.0.1',port:0},
+  const server = await createServer({root,configFile:false,logLevel:'error',server:{host:'127.0.0.1',port:Number(process.env.WOODS_PHONE_BROWSER_PORT || 18733),strictPort:true},
     esbuild:{jsx:'transform',jsxFactory:'React.createElement',jsxFragment:'React.Fragment'},
     plugins:[{name:'woods-phone-fixture',configureServer(server){server.middlewares.use(async(req,res,next)=>{
       const url = new URL(req.url,'http://fixture');
       if(url.pathname==='/desktop/') {res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/scripts/fixtures/phone-ui.tsx"></script></body></html>');return;}
-      const asset = {'/phone/':'page.html','/phone/style.css':'page.css','/phone/app.js':'page.js'}[url.pathname];
+      const asset = {'/phone/':'page.html','/phone/app':'page.html','/phone/style.css':'page.css','/phone/app.js':'page.js'}[url.pathname];
       if(asset){res.setHeader('Content-Type',asset.endsWith('html')?'text/html; charset=utf-8':asset.endsWith('css')?'text/css':'text/javascript');res.end(await fs.readFile(path.join(mobile,asset)));return;}
       if(!/^\/(pair|approval|state|text|file|files\/|taken\/|disconnect)/.test(url.pathname))return next();
       const json=(status,data)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};

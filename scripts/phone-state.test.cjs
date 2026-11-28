@@ -3,7 +3,7 @@ const {loadTypeScript}=require('./load-runtime-typescript.cjs');
 const {phoneUrl,phoneState,phoneLinked,shelfAge,shelfProvenance}=loadTypeScript('runtime/phone/state.ts');
 const capability='a'.repeat(64);
 test('QR targets accept only literal local HTTP pairing addresses, never external hosts or credentials',()=>{
-  for(const address of ['192.168.1.3','10.0.0.5','172.16.1.4','127.0.0.1']){const url=`http://${address}:32145/phone/#${capability}`;assert.equal(phoneUrl(url),url);}
+  for(const address of ['192.168.1.3','10.0.0.5','172.16.1.4','127.0.0.1']){for(const route of ['/phone/','/phone/app']){const url=`http://${address}:32145${route}#${capability}`;assert.equal(phoneUrl(url),url);}}
   for(const url of [`https://192.168.1.3:32145/phone/#${capability}`,`http://8.8.8.8:32145/phone/#${capability}`,`http://example.com:32145/phone/#${capability}`,`http://user:password@192.168.1.3:32145/phone/#${capability}`,`http://192.168.1.3:32145/phone/?token=else#${capability}`,`http://192.168.1.3:80/phone/#${capability}`,`http://192.168.1.3:32145/phone/#oops`])assert.equal(phoneUrl(url),null,url);
 });
 test('Malformed native state cannot produce actionable offers or an unverified pending phone',()=>{

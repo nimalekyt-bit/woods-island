@@ -224,6 +224,20 @@ export const api: {
   editorOpen: (e: string | null) => Promise<Commands["editor_open"]["result"]>;
   editorImage: () => Promise<Commands["editor_image"]["result"]>;
   editorSave: (e: string | null, t: boolean | null) => Promise<Commands["editor_save"]["result"]>;
+  recentCaptures: (limit?: number | null) => Promise<Commands["recent_captures"]["result"]>;
+  calendarList: () => Promise<Commands["calendar_list"]["result"]>;
+  calendarUpsert: (event: JsonValue) => Promise<Commands["calendar_upsert"]["result"]>;
+  calendarRemove: (id: string) => Promise<Commands["calendar_remove"]["result"]>;
+  calendarSync: () => Promise<Commands["calendar_sync"]["result"]>;
+  callStatus: () => Promise<Commands["call_status"]["result"]>;
+  callFocus: () => Promise<Commands["call_focus"]["result"]>;
+  pluginsList: () => Promise<Commands["plugins_list"]["result"]>;
+  pluginsToggle: (id: string, enabled: boolean) => Promise<Commands["plugins_toggle"]["result"]>;
+  pluginsRun: (pluginId: string, commandId: string) => Promise<Commands["plugins_run"]["result"]>;
+  pluginsOpenDir: () => Promise<Commands["plugins_open_dir"]["result"]>;
+  vpnToggleSecond: () => Promise<Commands["vpn_toggle_second"]["result"]>;
+  hotkeyConflictOwners: () => Promise<Commands["hotkey_conflict_owners"]["result"]>;
+  resolvedPositionMode: () => Promise<Commands["resolved_position_mode"]["result"]>;
 } = {
   bootstrap: () => T(`bootstrap`),
   reportRect: (e, t, n, r, i, a = !1, o = !1, attachmentRight = 0, attachmentBottom = 0, settling = !0) =>
@@ -384,4 +398,18 @@ export const api: {
   editorOpen: (e) => T(`editor_open`, { path: e }),
   editorImage: () => T(`editor_image`),
   editorSave: (e, t) => T(`editor_save`, { dataUrl: e, copy: t }),
+  recentCaptures: (limit = 8) => T(`recent_captures`, { limit }),
+  calendarList: () => T(`calendar_list`),
+  calendarUpsert: (event) => T(`calendar_upsert`, { event }),
+  calendarRemove: (id) => T(`calendar_remove`, { id }),
+  calendarSync: () => T(`calendar_sync`),
+  callStatus: () => T(`call_status`),
+  callFocus: () => T(`call_focus`),
+  pluginsList: () => T(`plugins_list`),
+  pluginsToggle: (id, enabled) => T(`plugins_toggle`, { id, enabled }),
+  pluginsRun: (pluginId, commandId) => T(`plugins_run`, { pluginId, commandId }),
+  pluginsOpenDir: () => T(`plugins_open_dir`),
+  vpnToggleSecond: () => T(`vpn_toggle_second`),
+  hotkeyConflictOwners: () => T(`hotkey_conflict_owners`),
+  resolvedPositionMode: () => T(`resolved_position_mode`),
 };

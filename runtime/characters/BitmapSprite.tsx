@@ -91,7 +91,7 @@ export function BitmapSprite({definition,mood='idle',width,height,look=0,still=f
   React.useEffect(()=>{repaint.current?.(performance.now());refreshCharacterScheduler();},[mood,still,look]);
   const scale=Math.min(width/spec.frameWidth,height/spec.frameHeight)*.94;
   const status=loadError?'error':sheet?'ready':available?'loading':library.status==='loading'?'loading':'unavailable';
-  return <div ref={root} data-character={definition.id} data-character-mood={mood} data-bitmap-character data-pet-availability={status}
+  return <div ref={root} data-character-art data-character={definition.id} data-character-mood={mood} data-bitmap-character data-pet-availability={status}
     className={`grid shrink-0 place-items-center ${className}`} style={{width,height}} aria-hidden>
     {sheet&&<div ref={art} data-bitmap-art style={{position:'relative',width:spec.frameWidth*scale,height:spec.frameHeight*scale,
       backgroundSize:`${spec.columns*100}% ${spec.rows*100}%`,backgroundRepeat:'no-repeat',imageRendering:spec.source==='woods'?'pixelated':'auto'}}>

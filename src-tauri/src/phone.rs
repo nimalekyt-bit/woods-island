@@ -37,6 +37,7 @@ const MAX_SESSION_BYTES: u64 = 1024 * 1024 * 1024;
 const DISK_RESERVE: u64 = 512 * 1024 * 1024;
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const PERSIST_SECRET_NAME: &str = "phone_session";
+const RESUME_COOKIE: &str = "woods-phone-resume";
 static SERVICE: OnceLock<Arc<PhoneService>> = OnceLock::new();
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -46,13 +47,21 @@ struct PersistedPhoneSession {
     device: String,
     capability: String,
     expires_at_ms: u64,
+    #[serde(default)]
+    resume_key: String,
+}
+
+#[derive(Clone)]
+struct RememberedPhone {
+    device: String,
+    key: String,
 }
 
 fn save_persisted_session(session: &Session) {
     if crate::win::WindowManager::passive_qa() {
         return;
     }
-    let Some(active) = session.auth.active.as_ref() else {
+    let Some(device) = session.remembered.as_ref() else {
         return;
     };
     let Some(port) = session
@@ -63,15 +72,13 @@ fn save_persisted_session(session: &Session) {
         return;
     };
     let now = Instant::now();
-    if now >= active.expires {
-        clear_persisted_session();
-        return;
-    }
+    let active = session.auth.active.as_ref().filter(|active| now < active.expires);
     let record = PersistedPhoneSession {
         port,
-        device: active.device.clone(),
-        capability: active.capability.clone(),
-        expires_at_ms: expiry(active.expires, now),
+        device: device.device.clone(),
+        capability: active.map(|active| active.capability.clone()).unwrap_or_default(),
+        expires_at_ms: active.map_or(0, |active| expiry(active.expires, now)),
+        resume_key: device.key.clone(),
     };
     if let Ok(encoded) = serde_json::to_string(&record) {
         let _ = crate::storage::save_secret(PERSIST_SECRET_NAME, &encoded);
@@ -84,7 +91,7 @@ fn load_persisted_session() -> Option<PersistedPhoneSession> {
     }
     let raw = crate::storage::load_secret(PERSIST_SECRET_NAME)?;
     let parsed: PersistedPhoneSession = serde_json::from_str(&raw).ok()?;
-    if parsed.port == 0 || parsed.capability.is_empty() || parsed.expires_at_ms <= now_ms() {
+    if parsed.port == 0 || (parsed.resume_key.is_empty() && parsed.capability.is_empty()) {
         clear_persisted_session();
         return None;
     }
@@ -116,6 +123,7 @@ pub struct OfferedFile {
 #[serde(rename_all = "camelCase")]
 pub struct PhoneState {
     pub running: bool,
+    pub remembered: bool,
     pub url: Option<String>,
     pub network: Option<String>,
     pub public: Option<bool>,
@@ -160,6 +168,8 @@ struct Session {
     offers: Vec<Offer>,
     received_bytes: u64,
     received_files: usize,
+    remembered: Option<RememberedPhone>,
+    reconnect_request: Option<String>,
 }
 struct PhoneService {
     app: AppHandle,
@@ -170,6 +180,7 @@ struct PhoneService {
     connections: AtomicUsize,
     active: Mutex<Vec<(usize, Arc<AtomicBool>, TcpStream)>>,
     next_connection: AtomicUsize,
+    remembered: Mutex<Option<PersistedPhoneSession>>,
 }
 
 pub fn initialize(app: AppHandle, state: Arc<crate::AppState>) {
@@ -182,15 +193,19 @@ pub fn initialize(app: AppHandle, state: Arc<crate::AppState>) {
         connections: AtomicUsize::new(0),
         active: Mutex::new(Vec::new()),
         next_connection: AtomicUsize::new(0),
+        remembered: Mutex::new(None),
     });
     if SERVICE.set(instance.clone()).is_ok() && !crate::win::WindowManager::passive_qa() {
         let _ = std::thread::Builder::new()
             .name("woods-phone-restore".into())
             .spawn(move || {
-                if let Some(saved) = load_persisted_session() {
-                    if instance.start_with_saved(Some(saved)).is_err() {
-                        clear_persisted_session();
-                    }
+                let mut delay = 2;
+                while let Some(saved) = load_persisted_session()
+                    .filter(|saved| !saved.capability.is_empty() && saved.expires_at_ms > now_ms())
+                {
+                    if instance.start_with_saved(Some(saved)).is_ok() { break; }
+                    std::thread::sleep(Duration::from_secs(delay));
+                    delay = (delay * 2).min(30);
                 }
             });
     }
@@ -390,6 +405,7 @@ impl PhoneService {
         let Some(session) = guard.as_mut() else {
             return PhoneState {
                 running: false,
+                remembered: false,
                 url: None,
                 network: None,
                 public: None,
@@ -406,8 +422,9 @@ impl PhoneService {
         let active = session.auth.active.as_ref();
         PhoneState {
             running: !session.stopped.load(Ordering::Acquire),
+            remembered: session.remembered.is_some(),
             url: (!session.auth.link.is_empty() && session.permission_required != Some(true))
-                .then(|| format!("http://{}/phone/#{}", session.host, session.auth.link)),
+                .then(|| format!("http://{}/phone/app#{}", session.host, session.auth.link)),
             network: Some(session.network.name.clone()),
             public: session.public,
             permission_required: session.permission_required,
@@ -428,7 +445,8 @@ impl PhoneService {
         let _ = self.app.emit("phone:state", self.state());
     }
     fn start(self: &Arc<Self>) -> Result<PhoneState, String> {
-        self.start_with_saved(None)
+        let saved = self.remembered.lock().map_err(|_| "Phone state failed")?.clone();
+        self.start_with_saved(saved.or_else(load_persisted_session))
     }
     fn start_with_saved(
         self: &Arc<Self>,
@@ -446,7 +464,13 @@ impl PhoneService {
         }
         let network = local_network()?;
         let bind_port = saved.as_ref().map(|s| s.port).unwrap_or(0);
-        let listener = TcpListener::bind((network.ip, bind_port))
+        let mut bound = TcpListener::bind((network.ip, bind_port));
+        for _ in 0..8 {
+            if bind_port == 0 || !bound.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse) { break; }
+            std::thread::sleep(Duration::from_millis(25));
+            bound = TcpListener::bind((network.ip, bind_port));
+        }
+        let listener = bound
             .map_err(|_| "Phone listener could not start")?;
         listener
             .set_nonblocking(true)
@@ -459,13 +483,13 @@ impl PhoneService {
         let permission_required = network_permission_required(public);
         let stopped = Arc::new(AtomicBool::new(false));
         let now = Instant::now();
+        let remembered = saved.as_ref().map(|record| RememberedPhone {
+            device: record.device.clone(),
+            key: if record.resume_key.is_empty() { record.capability.clone() } else { record.resume_key.clone() },
+        });
         let auth = match saved {
-            Some(record) => {
+            Some(record) if !record.capability.is_empty() && record.expires_at_ms > now_ms() => {
                 let remaining_ms = record.expires_at_ms.saturating_sub(now_ms());
-                if remaining_ms < 5_000 {
-                    clear_persisted_session();
-                    return Err("Saved phone session expired".into());
-                }
                 Authentication::restored(
                     record.device,
                     record.capability,
@@ -473,7 +497,7 @@ impl PhoneService {
                     now,
                 )
             }
-            None => Authentication::new(random()?, now),
+            _ => Authentication::new(random()?, now),
         };
         *self.session.lock().map_err(|_| "Phone state failed")? = Some(Session {
             auth,
@@ -485,6 +509,8 @@ impl PhoneService {
             offers: vec![],
             received_bytes: 0,
             received_files: 0,
+            remembered,
+            reconnect_request: None,
         });
         let service = self.clone();
         let started = std::thread::Builder::new()
@@ -593,35 +619,48 @@ impl PhoneService {
     }
     fn stop_internal(&self, clear_saved: bool) -> PhoneState {
         let _action = self.action.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = self
+        if let Some(mut session) = self
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
         {
             if clear_saved {
-                clear_persisted_session();
+                session.auth.active = None;
+                if let Some(known) = &session.remembered {
+                    if let Some(port) = session.host.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) {
+                        if let Ok(mut saved) = self.remembered.lock() {
+                            *saved = Some(PersistedPhoneSession {
+                                port, device: known.device.clone(), capability: String::new(),
+                                expires_at_ms: 0, resume_key: known.key.clone(),
+                            });
+                        }
+                    }
+                }
+                save_persisted_session(&session);
             } else {
                 save_persisted_session(&session);
             }
             session.stopped.store(true, Ordering::Release);
-        } else if clear_saved {
-            clear_persisted_session();
         }
         self.close_connections(None);
         self.emit();
         self.state()
     }
     fn renew(&self) -> Result<PhoneState, String> {
+        self.renew_link(true)
+    }
+    fn renew_link(&self, close_connections: bool) -> Result<PhoneState, String> {
         let mut guard = self.session.lock().map_err(|_| "Phone state failed")?;
         let session = guard.as_mut().ok_or("Phone is not running")?;
         session.auth.renew(random()?, Instant::now());
+        session.reconnect_request = None;
         session.offers.clear();
         session.received_bytes = 0;
         session.received_files = 0;
-        clear_persisted_session();
+        save_persisted_session(session);
         drop(guard);
-        self.close_connections(None);
+        if close_connections { self.close_connections(None); }
         self.emit();
         Ok(self.state())
     }
@@ -641,10 +680,18 @@ impl PhoneService {
     fn allow(&self, id: &str) -> Result<PhoneState, String> {
         let mut guard = self.session.lock().map_err(|_| "Phone state failed")?;
         let session = guard.as_mut().ok_or("Phone is not running")?;
+        let is_reconnect = session.reconnect_request.as_deref() == Some(id);
+        let resume_key = if is_reconnect { None } else { Some(random()?) };
         session
             .auth
             .allow(id, Instant::now())
             .map_err(str::to_owned)?;
+        session.reconnect_request = None;
+        if let Some(key) = resume_key {
+            if let Some(active) = session.auth.active.as_ref() {
+                session.remembered = Some(RememberedPhone { device: active.device.clone(), key });
+            }
+        }
         save_persisted_session(session);
         drop(guard);
         self.emit();
@@ -654,6 +701,7 @@ impl PhoneService {
         let mut guard = self.session.lock().map_err(|_| "Phone state failed")?;
         let session = guard.as_mut().ok_or("Phone is not running")?;
         session.auth.deny(id).map_err(str::to_owned)?;
+        session.reconnect_request = None;
         session.auth.renew(random()?, Instant::now());
         drop(guard);
         self.emit();
@@ -772,7 +820,7 @@ impl PhoneService {
                 .unwrap_or((&request.target, ""));
             if request.method == "GET" {
                 match route {
-                    "/phone/" => {
+                    "/phone/" | "/phone/app" => {
                         return write_response(
                             &mut stream,
                             200,
@@ -799,6 +847,33 @@ impl PhoneService {
                         )
                         .map_err(|_| ("connection_closed", 400))
                     }
+                    "/phone/manifest.json" => {
+                        return write_response(
+                            &mut stream,
+                            200,
+                            "application/manifest+json; charset=utf-8",
+                            include_bytes!("phone/manifest.json"),
+                        )
+                        .map_err(|_| ("connection_closed", 400))
+                    }
+                    "/phone/icon.svg" => {
+                        return write_response(
+                            &mut stream,
+                            200,
+                            "image/svg+xml; charset=utf-8",
+                            include_bytes!("../../app-icon.svg"),
+                        )
+                        .map_err(|_| ("connection_closed", 400))
+                    }
+                    "/phone/icon-180.png" | "/phone/icon-192.png" | "/phone/icon-512.png" => {
+                        let icon: &[u8] = match route {
+                            "/phone/icon-180.png" => include_bytes!("../icons/ios/AppIcon-60x60@3x.png"),
+                            "/phone/icon-192.png" => include_bytes!("../icons/android/mipmap-xxxhdpi/ic_launcher.png"),
+                            _ => include_bytes!("../icons/icon.png"),
+                        };
+                        return write_response(&mut stream, 200, "image/png", icon)
+                            .map_err(|_| ("connection_closed", 400));
+                    }
                     _ => {}
                 }
             }
@@ -807,6 +882,44 @@ impl PhoneService {
                 .get("authorization")
                 .and_then(|h| h.strip_prefix("Bearer "))
                 .unwrap_or("");
+            if (route == "/resume" && request.method == "GET") || (route == "/reconnect" && request.method == "POST") {
+                if request.headers.get("x-woods-phone-resume").is_none_or(|value| value != "1")
+                    || request.headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin") {
+                    return Err(("invalid_origin", 403));
+                }
+                let remembered = request.headers.get("cookie").and_then(|cookies| {
+                    cookies.split(';').find_map(|cookie| {
+                        let (name, value) = cookie.trim().split_once('=')?;
+                        (name == RESUME_COOKIE).then_some(value)
+                    })
+                });
+                let mut guard = self.session.lock().map_err(|_| ("internal_error", 500))?;
+                let session = guard.as_mut().filter(|session| Arc::ptr_eq(&run, &session.stopped)).ok_or(("disconnected", 410))?;
+                let now = Instant::now();
+                session.auth.expire(now);
+                let known = session.remembered.clone().filter(|known| remembered.is_some_and(|cookie| core::constant_time_eq(cookie, &known.key)));
+                let Some(known) = known else {
+                    return json_response(&mut stream, &json!({"ticket":null})).map_err(|_| ("connection_closed", 400));
+                };
+                if let Some(active) = session.auth.active.as_mut() {
+                    active.seen = now;
+                    return json_response(&mut stream, &json!({"ticket":active.capability, "status":"approved"})).map_err(|_| ("connection_closed", 400));
+                }
+                if route == "/resume" {
+                    return json_response(&mut stream, &json!({"ticket":null, "status":"known"})).map_err(|_| ("connection_closed", 400));
+                }
+                if let Some(pending) = session.auth.pending.as_ref() {
+                    if session.reconnect_request.as_deref() != Some(&pending.id) { return Err(("busy", 409)); }
+                    return json_response(&mut stream, &json!({"ticket":pending.ticket, "status":"pending"})).map_err(|_| ("connection_closed", 400));
+                }
+                let ticket = random().map_err(|_| ("internal_error", 500))?;
+                let id = random().map_err(|_| ("internal_error", 500))?;
+                session.auth.pending = Some(core::Pending { id: id.clone(), device: known.device, ticket: ticket.clone(), expires: now + core::PAIR_TTL });
+                session.reconnect_request = Some(id);
+                drop(guard);
+                self.emit();
+                return json_response(&mut stream, &json!({"ticket":ticket, "status":"pending"})).map_err(|_| ("connection_closed", 400));
+            }
             if route == "/pair" && request.method == "POST" {
                 let body = read_body(&mut stream, &request, prefix, 8192).map_err(|e| (e, 400))?;
                 let data: Value =
@@ -848,23 +961,34 @@ impl PhoneService {
                 if !pending && !approved {
                     return Err(("pairing_expired", 410));
                 }
-                return json_response(
-                    &mut stream,
-                    &json!({"status":if approved{"approved"}else{"pending"}}),
-                )
+                let payload = json!({"status":if approved{"approved"}else{"pending"}});
+                let resume_key = session.remembered.as_ref().map(|known| known.key.as_str()).unwrap_or(cap);
+                return if approved { remembered_response(&mut stream, &payload, resume_key) }
+                    else { json_response(&mut stream, &payload) }
                 .map_err(|_| ("connection_closed", 400));
             }
             let epoch = self
                 .authorize(cap, &run, None, true)
                 .map_err(|e| (e, 403))?;
             if route == "/disconnect" && request.method == "POST" {
-                self.renew().map_err(|_| ("internal_error", 500))?;
-                return json_response(&mut stream, &json!({"ok":true}))
+                self.renew_link(false).map_err(|_| ("internal_error", 500))?;
+                return remembered_response(&mut stream, &json!({"ok":true}), "")
                     .map_err(|_| ("connection_closed", 400));
             }
             if route == "/state" && request.method == "GET" {
                 let state = self.state();
-                return json_response(&mut stream,&json!({"device":state.device,"offered":state.offered,"expiresAt":state.expires_at,"maxFileBytes":MAX_FILE})).map_err(|_|("connection_closed",400));
+                let payload = json!({"device":state.device,"offered":state.offered,"expiresAt":state.expires_at,"maxFileBytes":MAX_FILE});
+                let resume_key = self.session.lock().ok().and_then(|guard| guard.as_ref().and_then(|session| {
+                    session.auth.active.as_ref().filter(|active| core::constant_time_eq(&active.capability, cap))?;
+                    session.remembered.as_ref().map(|known| known.key.clone())
+                })).ok_or(("not_approved", 403))?;
+                return if request.headers.get("cookie").is_some_and(|cookies| cookies.split(';').any(|entry| {
+                    entry.trim().split_once('=').is_some_and(|(name, value)| name == RESUME_COOKIE && core::constant_time_eq(value, &resume_key))
+                })) {
+                    json_response(&mut stream, &payload)
+                } else {
+                    remembered_response(&mut stream, &payload, &resume_key)
+                }.map_err(|_|("connection_closed",400));
             }
             if route == "/remote/state" && request.method == "GET" {
                 let media = crate::media::get_current_media();
@@ -1415,9 +1539,23 @@ fn write_response(
     mime: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
-    let header=format!("HTTP/1.1 {status} {}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'\r\nConnection: close\r\n\r\n",if status==200{"OK"}else{"Request failed"},body.len());
+    write_response_with_cookie(stream, status, mime, body, None)
+}
+fn write_response_with_cookie(
+    stream: &mut TcpStream, status: u16, mime: &str, body: &[u8], cookie: Option<&str>,
+) -> std::io::Result<()> {
+    let header=format!("HTTP/1.1 {status} {}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'\r\nConnection: close\r\n",if status==200{"OK"}else{"Request failed"},body.len());
     stream.write_all(header.as_bytes())?;
+    if let Some(cookie) = cookie { write!(stream, "Set-Cookie: {cookie}\r\n")?; }
+    stream.write_all(b"\r\n")?;
     stream.write_all(body)
+}
+fn remembered_response(stream: &mut TcpStream, body: &Value, ticket: &str) -> std::io::Result<()> {
+    // This HTTP server is LAN-only. Reuse the approved capability in iOS's
+    // copied cookie jar, without making it an implicit credential for any action.
+    let ttl = if ticket.is_empty() { 0 } else { core::SESSION_TTL.as_secs() };
+    let cookie = format!("{RESUME_COOKIE}={ticket}; Max-Age={ttl}; Path=/; HttpOnly; SameSite=Strict");
+    write_response_with_cookie(stream, 200, "application/json", body.to_string().as_bytes(), Some(&cookie))
 }
 fn respond(mut stream: TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
     let _ = stream.set_nonblocking(false);

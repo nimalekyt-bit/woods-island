@@ -218,7 +218,7 @@ jobs:
       - name: Verify native feature integration and bundled runtime
         shell: pwsh
         env:
-          WOODS_TEST_FILTER: 'Upstream controls|Control Center|Launcher shortcuts|Bundled runtime|Settings merge|Weather cities|AI proxy keeps|Open application|ChatGPT is|Hidden media|Reminder named|Woods About|Screen snow|Notch AppBar|Phone transfer|Free Woods|Voice command|Torrent download|Browser final-name|Steam progress|AI models|No unhandled|Explicit quit'
+          WOODS_TEST_FILTER: 'Upstream controls|Control Center|Launcher shortcuts|Bundled runtime|Settings merge|Weather cities|AI proxy keeps|Open application|ChatGPT is|Hidden media|Reminder named|Woods About|Screen snow|Notch AppBar|Phone transfer|Free Woods|Voice command|Torrent download|Browser final-name|Steam progress|AI models|Capture gallery keeps full previews|No unhandled|Explicit quit'
         run: ./scripts/verify-runtime-hosted.ps1 -Executable src-tauri/target/release/woods-island.exe
   peripherals-qa:
     if: github.event_name != 'workflow_dispatch' || inputs.artifact_run_id == ''
@@ -379,21 +379,23 @@ jobs:
           }
           $previousRoot=Join-Path $env:RUNNER_TEMP ('woods-previous-release-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $previousRoot | Out-Null
-          $setupName='Woods-Island-1.4.2-windows-x64-Setup.exe'
-          $portableName='Woods-Island-1.4.2-windows-x64-portable.zip'
-          gh release download v1.4.2 --repo $env:GITHUB_REPOSITORY --pattern $setupName --pattern $portableName --dir $previousRoot
+          $previousVersion='1.4.3'
+          $setupName="Woods-Island-$previousVersion-windows-x64-Setup.exe"
+          $portableName="Woods-Island-$previousVersion-windows-x64-portable.zip"
+          gh release download "v$previousVersion" --repo $env:GITHUB_REPOSITORY --pattern $setupName --pattern $portableName --dir $previousRoot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $previousSetup=Join-Path $previousRoot $setupName
           $previousPortable=Join-Path $previousRoot $portableName
-          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '57752f0c3d446c26b6bb0746a1154661e8fb9bf37a7e1e1f56ca865287e2a8c8') { throw 'Previous Setup differs from the accepted public 1.4.2 bytes' }
-          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7974d1cbf2488f960c3e3cb74ddeb2cf1810dc7b906e2fb60dab706e9397cfde') { throw 'Previous portable differs from the accepted public 1.4.2 bytes' }
+          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '691bb0e8af18c0d47c27feff6141589b30b144492cee176c808e30cc73a817fc') { throw "Previous Setup differs from the accepted public $previousVersion bytes" }
+          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '91702f64f939c49e67a77e55ee7eccf6cb5fd9a2ad139d82b184e12eaaf2ba5c') { throw "Previous portable differs from the accepted public $previousVersion bytes" }
           $portableRoot=Join-Path $previousRoot 'portable'
           Expand-Archive -LiteralPath $previousPortable -DestinationPath $portableRoot
           $previousExe=@(Get-ChildItem -LiteralPath $portableRoot -Recurse -File -Filter 'woods-island.exe')
           if ($previousExe.Count -ne 1) { throw 'Previous portable executable is ambiguous' }
-          if ((Get-FileHash -LiteralPath $previousExe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ebf4efe6c8bc16270880d6c073bc72a70323d578599aa0412028108c00818875') { throw 'Previous portable EXE differs from the accepted public 1.4.2 build' }
+          if ((Get-FileHash -LiteralPath $previousExe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4484d1dd9497db697b33660ad694581769ea2c36161afe22cd7da1cfed0dc126') { throw "Previous portable EXE differs from the accepted public $previousVersion build" }
           "WOODS_PREVIOUS_SETUP=$previousSetup" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "WOODS_PREVIOUS_EXE=$($previousExe[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WOODS_PREVIOUS_VERSION=$previousVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify installation and removal
         shell: pwsh
         run: |
@@ -403,8 +405,8 @@ jobs:
           New-Item -ItemType Directory -Path .qa-temp -Force | Out-Null
           $upgrade=@{}
           if ('${{ matrix.scenario }}' -eq 'ExistingRuntime') {
-            if ([string]::IsNullOrWhiteSpace($env:WOODS_PREVIOUS_SETUP) -or [string]::IsNullOrWhiteSpace($env:WOODS_PREVIOUS_EXE)) { throw 'Previous release fixtures were not prepared' }
-            $upgrade=@{PreviousInstallerPath=$env:WOODS_PREVIOUS_SETUP;PreviousExePath=$env:WOODS_PREVIOUS_EXE;PreviousVersion='1.4.2'}
+            if ([string]::IsNullOrWhiteSpace($env:WOODS_PREVIOUS_SETUP) -or [string]::IsNullOrWhiteSpace($env:WOODS_PREVIOUS_EXE) -or [string]::IsNullOrWhiteSpace($env:WOODS_PREVIOUS_VERSION)) { throw 'Previous release fixtures were not prepared' }
+            $upgrade=@{PreviousInstallerPath=$env:WOODS_PREVIOUS_SETUP;PreviousExePath=$env:WOODS_PREVIOUS_EXE;PreviousVersion=$env:WOODS_PREVIOUS_VERSION}
           }
           ./scripts/verify-installer.ps1 -InstallerPath $setup[0].FullName -InstallerManifestPath $manifest[0].FullName -ExpectedExePath dist-installer/application/woods-island.exe -WebView2LoaderPath dist-installer/WebView2Loader.dll -Scenario '${{ matrix.scenario }}' @upgrade
       - name: Upload acceptance report

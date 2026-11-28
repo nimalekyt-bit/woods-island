@@ -23,17 +23,18 @@ export function TrackArtwork({
   accent?: string | null;
   showSpectrum?: boolean;
 }) {
-  const [failed, setFailed] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState<{ key: string; cover: string } | null>(null);
   const style = { width: size, height: size, borderRadius: radius };
-  return cover && cover !== failed ? (
+  return cover && !(failed?.key === trackKey && failed.cover === cover) ? (
     <img
+      key={`${trackKey}:${cover}`}
       src={cover}
       alt=""
       draggable={false}
       className={`shrink-0 object-cover ${className}`}
       style={style}
       onError={() => {
-        setFailed(cover);
+        setFailed({ key: trackKey, cover });
         const identity = `${trackKey}:${cover}`;
         if (!trackKey || attempted.has(identity)) return;
         if (attempted.size >= 32) attempted.clear();

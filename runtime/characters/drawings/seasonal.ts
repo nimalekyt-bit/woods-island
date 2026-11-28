@@ -127,3 +127,87 @@ export const deerDrawing: Drawing = defineDrawing<DeerState>({
     const frame=seasonalFrame('deer',pose,time,elapsed);rotate(this.antlers,frame.antlers,0,-14);rotate(this.earL,-24-frame.ears,-15,-10);rotate(this.earR,24+frame.ears,15,-10);rotate(this.bell,-frame.antlers*.5,0,19);this.bellColor.setAttribute('fill',frame.accent);eyes(this.face,pose,5.5,-3,3.4,4.3);
   },
 });
+interface PumpkinState {face:Face;stem:SVGGElement;mouth:SVGPathElement;glow:SVGEllipseElement}
+export const pumpkinDrawing: Drawing = defineDrawing<PumpkinState>({
+  build(parent,seed) {
+    const gradient=palette(parent,'pumpkin',seed);
+    const rind=gradient('#ffcf6d','#f28334','#8e2920'), sideRind=gradient('#ffa341','#c24f22','#61211c');
+    const stem=gradient('#9ab47d','#5b7947','#303f2c'), hollow=gradient('#7b331d','#4e2018','#2f1411');
+    this.glow=svg('ellipse',{cx:0,cy:4,rx:22,ry:16,fill:'#ffcb6b',opacity:.22},parent);
+    svg('ellipse',{cx:1,cy:22,rx:21,ry:3.5,fill:'#301510',opacity:.36},parent);
+    this.stem=svg('g',{},parent);
+    svg('path',{d:'M-4,-14 Q-5,-25 5,-31 Q9,-33 10,-28 Q4,-25 4,-14 Z',fill:stem},this.stem);
+    svg('path',{d:'M2,-19 Q6,-25 14,-25 Q16,-25 17,-21 Q12,-16 5,-19 Z',fill:stem},this.stem);
+    svg('path',{d:'M5,-20 Q10,-20 14,-23 M1,-19 Q0,-26 6,-29',stroke:'#c9d19a','stroke-width':.8,opacity:.54,fill:'none'},this.stem);
+    svg('path',{d:'M10,-24 C19,-33 21,-21 16,-24',stroke:'#98a773','stroke-width':1.4,'stroke-linecap':'round',fill:'none'},this.stem);
+    svg('path',{d:'M-24,-3 C-24,-13 -15,-18 -7,-15 Q0,-20 7,-15 C15,-18 24,-13 24,-3 C29,12 22,21 12,24 Q0,28 -12,24 C-22,21 -29,12 -24,-3 Z',fill:sideRind,stroke:'#78331b','stroke-width':.9},parent);
+    for (const side of [-1,1]) {
+      const lobes=svg('g',{transform:`scale(${side},1)`},parent);
+      svg('path',{d:'M5,-15 C17,-19 23,-10 22,2 C24,15 16,23 9,23 C13,17 15,1 5,-15 Z',fill:rind,opacity:.82},lobes);
+      svg('path',{d:'M13,-13 C19,-10 22,-4 21,2 M15,19 Q19,16 20,13',stroke:'#ffcf7c','stroke-width':1.4,'stroke-linecap':'round',fill:'none',opacity:.68},lobes);
+    }
+    svg('path',{d:'M-17,-9 C-23,-3 -22,13 -13,19 M17,-9 C23,-3 22,13 13,19',stroke:'#ffba64','stroke-width':1.2,opacity:.36,fill:'none','stroke-linecap':'round'},parent);
+    svg('path',{d:'M0,-15 C9,-17 16,-9 17,2 C19,16 10,24 0,24 C-10,24 -19,16 -17,2 C-16,-9 -9,-17 0,-15 Z',fill:rind},parent);
+    svg('path',{d:'M-7,-12 C-14,-4 -14,14 -7,20 M7,-12 C14,-4 14,14 7,20',fill:'none',stroke:'#a84822','stroke-width':1.1,opacity:.55},parent);
+    svg('path',{d:'M-12,-8 Q-16,-2 -15,4 M-9,-10 Q-6,-13 -3,-12 M11,-7 L12,-4',fill:'none',stroke:'#ffdf95','stroke-width':1.4,'stroke-linecap':'round',opacity:.63},parent);
+    svg('path',{d:'M-11,7 Q0,2 11,7 Q8,18 0,19 Q-8,18 -11,7 Z',fill:hollow,opacity:.6},parent);
+    svg('path',{d:'M-12,2 Q-9,-8 -2,-4 L-6,4 Z M12,2 Q9,-8 2,-4 L6,4 Z',fill:hollow,opacity:.88},parent);
+    svg('path',{d:'M0,3 L2.1,6 H-2.1 Z',fill:'#ffce74',opacity:.8},parent);
+    this.face=face(parent);
+    this.mouth=svg('path',{fill:'#ffe39e'},parent);
+  },
+  draw(pose,time,elapsed) {
+    const frame=seasonalFrame('pumpkin',pose,time,elapsed);
+    rotate(this.stem,frame.antlers*1.2,0,-16);
+    const glowOpacity=pose.s==='sleep'?.08:pose.s==='music'?.24+Math.abs(frame.pom)*.06:.22+Math.sin(time/900)*.05;
+    this.glow.setAttribute('opacity',glowOpacity.toFixed(2));
+    this.glow.setAttribute('fill',pose.s==='music'||pose.s==='done'?pose.c:'#ffcb6b');
+    const shape=eyes(this.face,pose,6.2,0,3.6,4.2,'#ffe5a3');
+    this.mouth.setAttribute('d',shape==='happy'?'M-8,8 L-4,11 L0,8 L4,11 L8,8 Q5,16 0,16 Q-5,16 -8,8 Z':shape==='wide'?'M-3.5,9 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0':'M-7,9 L-3.5,11.5 L0,9 L3.5,11.5 L7,9 L5,13 L0,11.5 L-5,13 Z');
+  },
+});
+interface FoxState {face:Face;earL:SVGGElement;earR:SVGGElement;tail:SVGGElement;mouth:SVGPathElement}
+export const foxDrawing: Drawing = defineDrawing<FoxState>({
+  build(parent,seed) {
+    const gradient=palette(parent,'fox',seed);
+    const fur=gradient('#ffd182','#e67738','#8c382a'), cream=gradient('#fffef8','#f9e8cb','#b67961');
+    const earFur=gradient('#b56558','#713d40','#401e2c');
+    svg('ellipse',{cx:4,cy:23,rx:23,ry:3,fill:'#331b28',opacity:.32},parent);
+    this.tail=svg('g',{},parent);
+    svg('path',{d:'M2,19 C14,12 19,15 23,5 C26,-5 25,-15 35,-22 C40,-12 40,-2 36,6 C30,19 17,26 2,23 Z',fill:fur,stroke:'#783931','stroke-width':.8},this.tail);
+    svg('path',{d:'M25,-4 C27,-11 28,-17 35,-22 C39,-15 40,-7 38,-1 L35,-4 L32,0 L29,-4 L26,1 Z',fill:cream},this.tail);
+    svg('path',{d:'M25,13 Q34,8 35,0 M24,19 Q29,16 31,13',fill:'none',stroke:'#ffbd76','stroke-width':1.6,'stroke-linecap':'round',opacity:.65},this.tail);
+    svg('path',{d:'M15,16 Q27,11 31,4',fill:'none',stroke:'#f1a568','stroke-width':1.3,'stroke-linecap':'round',opacity:.54},this.tail);
+    svg('path',{d:'M-12,10 Q0,6 12,12 L15,19 Q11,26 -1,25 Q-13,25 -15,20 Z',fill:fur},parent);
+    svg('path',{d:'M-7,13 Q0,16 7,13 L9,21 Q0,25 -7,21 Z',fill:cream},parent);
+    svg('path',{d:'M-13,19 Q-9,22 -7,22 M7,22 Q10,21 12,18',stroke:'#743c30','stroke-width':1.7,'stroke-linecap':'round',fill:'none'},parent);
+    this.earL=svg('g',{},parent);this.earR=svg('g',{},parent);
+    for(const [ear,side] of [[this.earL,-1],[this.earR,1]] as const){
+      const shape=svg('g',{transform:`scale(${side},1)`},ear);
+      svg('path',{d:'M6,-11 Q9,-21 18,-30 Q20,-32 21,-28 Q23,-17 19,-8 Z',fill:fur,stroke:'#834335','stroke-width':.75},shape);
+      svg('path',{d:'M10,-12 Q13,-22 18,-26 Q20,-16 17,-10 Z',fill:earFur},shape);
+      svg('path',{d:'M12,-12 L15,-17 L16,-14 L18,-17 L18,-11 Z',fill:'#f5c4a0',opacity:.85},shape);
+    }
+    svg('path',{d:'M-14,-10 Q0,-19 14,-10 Q19,-5 20,2 L23,5 L17,7 L19,9 L12,12 Q7,20 0,20 Q-7,20 -12,12 L-19,9 L-17,7 L-23,5 L-20,2 Q-19,-5 -14,-10 Z',fill:fur},parent);
+    svg('path',{d:'M-20,3 Q-11,3 -8,8 Q-4,12 0,9 Q4,12 8,8 Q11,3 20,3 L22,6 L17,8 L18,10 L12,12 Q6,19 0,20 Q-6,19 -12,12 L-18,10 L-17,8 L-22,6 Z',fill:cream},parent);
+    svg('path',{d:'M-3,-13 Q0,-15 3,-13 L2,-8 L0,-6 L-2,-8 Z M-14,-4 L-10,-5 L-13,-2 Z M14,-4 L10,-5 L13,-2 Z',fill:'#ffb968',opacity:.86},parent);
+    svg('path',{d:'M-13,10 Q-10,12 -8,12 M13,10 Q10,12 8,12',stroke:'#e2a289','stroke-width':1.8,'stroke-linecap':'round'},parent);
+    svg('path',{d:'M-13,-8 Q-8,-11 -4,-8 M4,-8 Q8,-11 13,-8',fill:'none',stroke:'#ffe4ad','stroke-width':1.5,'stroke-linecap':'round',opacity:.65},parent);
+    for(const side of [-1,1]) {
+      const whiskers=svg('g',{transform:`scale(${side},1)`,opacity:.6},parent);
+      svg('path',{d:'M8,10 L13,9 M9,12 L13,12.5',stroke:'#b87664','stroke-width':.8,'stroke-linecap':'round'},whiskers);
+    }
+    svg('ellipse',{cx:0,cy:7.5,rx:3.4,ry:2.5,fill:'#2c282b'},parent);
+    svg('ellipse',{cx:-.9,cy:6.7,rx:1,ry:.6,fill:'#fff',opacity:.6},parent);
+    this.face=face(parent);
+    this.mouth=svg('path',{fill:'none',stroke:'#6d4130','stroke-width':1.3,'stroke-linecap':'round'},parent);
+  },
+  draw(pose,time,elapsed) {
+    const frame=seasonalFrame('deer',pose,time,elapsed);
+    rotate(this.earL,-frame.ears*.7,-11,-12);
+    rotate(this.earR,frame.ears*.7,11,-12);
+    rotate(this.tail,frame.tail*1.1,11,12);
+    const shape=eyes(this.face,pose,5.8,-1.5,3.2,4,'#252329');
+    this.mouth.setAttribute('d',shape==='happy'?'M-4,11 Q0,15.5 4,11':shape==='wide'?'M-2,11 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0':'M-3.5,11.5 Q0,13.5 3.5,11.5');
+  },
+});

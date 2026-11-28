@@ -12,6 +12,7 @@ export interface PhonePending {
 }
 export interface PhoneState {
   running: boolean;
+  remembered: boolean;
   url: string | null;
   network: string | null;
   public: boolean | null;
@@ -25,6 +26,7 @@ export interface PhoneState {
 }
 export const EMPTY_PHONE: PhoneState = Object.freeze({
   running: false,
+  remembered: false,
   url: null,
   network: null,
   public: null,
@@ -57,7 +59,7 @@ export function phoneUrl(value: unknown): string | null {
       url.protocol !== "http:" ||
       url.username ||
       url.password ||
-      url.pathname !== "/phone/" ||
+      !["/phone/", "/phone/app"].includes(url.pathname) ||
       url.search ||
       !token(url.hash.slice(1)) ||
       parts.length !== 4 ||
@@ -90,6 +92,7 @@ export function phoneState(value: unknown): PhoneState {
   return {
     running: source.running === true,
     url: phoneUrl(source.url),
+    remembered: source.remembered === true,
     network: text(source.network, 200),
     public: typeof source.public === "boolean" ? source.public : null,
     permissionRequired: typeof source.permissionRequired === "boolean" ? source.permissionRequired : null,

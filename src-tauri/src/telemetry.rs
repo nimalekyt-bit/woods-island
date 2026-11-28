@@ -3,9 +3,9 @@ use serde_json::{json,Value};
 use std::{collections::{HashMap,HashSet},path::{Path,PathBuf},sync::{Arc,Mutex},time::{Duration,Instant,SystemTime}};
 use tauri::Emitter;
 use windows::{core::{PCWSTR,PWSTR},Win32::{
-    Foundation::{CloseHandle,ERROR_SUCCESS},
+    Foundation::{CloseHandle,ERROR_SUCCESS,FILETIME},
     Globalization::{GetLocaleInfoW,LOCALE_SISO639LANGNAME},
-    System::{Registry::*,Power::{GetSystemPowerStatus,SYSTEM_POWER_STATUS},Diagnostics::ToolHelp::*},
+    System::{Registry::*,Power::{GetSystemPowerStatus,SYSTEM_POWER_STATUS},Diagnostics::ToolHelp::*,Threading::{GetProcessTimes,OpenProcess,PROCESS_NAME_FORMAT,PROCESS_QUERY_LIMITED_INFORMATION,QueryFullProcessImageNameW}},
     UI::{Input::KeyboardAndMouse::{GetKeyboardLayout,GetKeyState,VK_CAPITAL},Shell::{SHGetKnownFolderPath,FOLDERID_Downloads,KF_FLAG_DEFAULT},WindowsAndMessaging::{GetForegroundWindow,GetWindowThreadProcessId}},
 }};
 
@@ -46,6 +46,48 @@ fn timestamp(key:HKEY,name:&str)->Option<u64>{
     let status=unsafe{RegGetValueW(key,None,PCWSTR(name.as_ptr()),RRF_RT_REG_QWORD,None,Some((&mut number as *mut u64).cast()),Some(&mut size))};
     if status==ERROR_SUCCESS&&size==8{Some(number)}else{None}
 }
+#[derive(Clone,Debug)]
+struct RunningProcess{
+    name:String,
+    full_path:Option<String>,
+    started_filetime:Option<u64>,
+}
+fn filetime_to_u64(ft:FILETIME)->u64{((ft.dwHighDateTime as u64)<<32)|(ft.dwLowDateTime as u64)}
+fn normalize_win_path(raw:&str)->String{
+    raw.trim().replace('#',"\\").replace('/',"\\").trim_start_matches(r"\\?\").to_lowercase()
+}
+fn query_process_info(pid:u32)->(Option<String>,Option<u64>){
+    unsafe{
+        let Ok(handle)=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid)else{return(None,None);};
+        let mut buf=[0u16;1024];
+        let mut len=buf.len() as u32;
+        let path=if QueryFullProcessImageNameW(handle,PROCESS_NAME_FORMAT(0),PWSTR(buf.as_mut_ptr()),&mut len).is_ok()&&len>0{
+            Some(normalize_win_path(&String::from_utf16_lossy(&buf[..len as usize])))
+        }else{None};
+        let (mut created,mut exit,mut kernel,mut user)=(FILETIME::default(),FILETIME::default(),FILETIME::default(),FILETIME::default());
+        let started=if GetProcessTimes(handle,&mut created,&mut exit,&mut kernel,&mut user).is_ok(){
+            let t=filetime_to_u64(created);
+            (t>0).then_some(t)
+        }else{None};
+        let _=CloseHandle(handle);
+        (path,started)
+    }
+}
+fn running_process_details()->Vec<RunningProcess>{
+    unsafe{
+        let Ok(snapshot)=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)else{return vec![];};
+        let mut item=PROCESSENTRY32W::default();item.dwSize=std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut result=Vec::new();
+        if Process32FirstW(snapshot,&mut item).is_ok(){loop{
+            let count=item.szExeFile.iter().position(|c|*c==0).unwrap_or(item.szExeFile.len());
+            let name=String::from_utf16_lossy(&item.szExeFile[..count]).to_lowercase();
+            let (full_path,started_filetime)=query_process_info(item.th32ProcessID);
+            result.push(RunningProcess{name,full_path,started_filetime});
+            if Process32NextW(snapshot,&mut item).is_err(){break;}
+        }}
+        let _=CloseHandle(snapshot);result
+    }
+}
 pub(crate) fn running_processes()->HashSet<String>{
     unsafe{
         let Ok(snapshot)=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)else{return HashSet::new();};
@@ -59,13 +101,36 @@ pub(crate) fn running_processes()->HashSet<String>{
         let _=CloseHandle(snapshot);result
     }
 }
+fn consent_entry_active(entry_path:&str,start_time:u64,stop_time:Option<u64>,processes:&[RunningProcess])->bool{
+    if start_time==0||stop_time!=Some(0){return false;}
+    let normalized=normalize_win_path(entry_path);
+    let executable=Path::new(&normalized).file_name().map(|s|s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if executable.is_empty(){return false;}
+    let mut saw_same_exe_with_path=false;
+    let mut saw_same_exe_opaque=false;
+    for proc in processes{
+        if proc.full_path.as_deref()==Some(normalized.as_str()){
+            // Allow up to 2s clock jitter between process creation and ConsentStore timestamp,
+            // while rejecting stale entries left behind by crashes/reboots before this process started.
+            if proc.started_filetime.is_none_or(|started|started<=start_time.saturating_add(20_000_000)){
+                return true;
+            }
+            saw_same_exe_with_path=true;
+            continue;
+        }
+        if proc.name==executable{
+            if proc.full_path.is_some(){saw_same_exe_with_path=true;}else{saw_same_exe_opaque=true;}
+        }
+    }
+    saw_same_exe_opaque&&!saw_same_exe_with_path
+}
 fn display_app(raw:&str)->String{
     let normalized=raw.replace('#',"\\");let name=Path::new(&normalized).file_name().map(|n|n.to_string_lossy().into_owned()).unwrap_or_else(||normalized.clone());
     let lower=name.to_lowercase();
     for (token,label) in [("ayugram","AyuGram"),("telegram","Telegram"),("discord","Discord"),("chrome","Chrome"),("msedge","Edge"),("opera","Opera"),("firefox","Firefox"),("yandex","Яндекс"),("obs","OBS Studio"),("camera","Камера Windows"),("woods-island","Woods Island"),("zoom","Zoom"),("teams","Teams")]{if lower.contains(token){return label.into();}}
     name.trim_end_matches(".exe").to_owned()
 }
-fn capability(kind:&str,processes:&HashSet<String>)->Vec<String>{
+fn capability(kind:&str,processes:&[RunningProcess])->Vec<String>{
     let Some(key)=open_key(HKEY_CURRENT_USER,&format!("Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{kind}"))else{return vec![];};
     let mut result=HashSet::new();
     for name in children(key.0){
@@ -73,8 +138,9 @@ fn capability(kind:&str,processes:&HashSet<String>)->Vec<String>{
             let Some(nonpackaged)=open_key(key.0,&name)else{continue;};
             for app_name in children(nonpackaged.0){
                 let Some(app)=open_key(nonpackaged.0,&app_name)else{continue;};
-                let path=app_name.replace('#',"\\");let executable=Path::new(&path).file_name().map(|s|s.to_string_lossy().to_lowercase()).unwrap_or_default();
-                if timestamp(app.0,"LastUsedTimeStart").unwrap_or(0)>0&&timestamp(app.0,"LastUsedTimeStop")==Some(0)&&processes.contains(&executable){result.insert(display_app(&app_name));}
+                let start=timestamp(app.0,"LastUsedTimeStart").unwrap_or(0);
+                let stop=timestamp(app.0,"LastUsedTimeStop");
+                if consent_entry_active(&app_name,start,stop,processes){result.insert(display_app(&app_name));}
             }
         }else if let Some(app)=open_key(key.0,&name){
             if timestamp(app.0,"LastUsedTimeStart").unwrap_or(0)>0&&timestamp(app.0,"LastUsedTimeStop")==Some(0){result.insert(display_app(&name));}
@@ -82,7 +148,7 @@ fn capability(kind:&str,processes:&HashSet<String>)->Vec<String>{
     }
     let mut result:Vec<String>=result.into_iter().collect();result.sort();result
 }
-pub fn privacy()->Value{let processes=running_processes();json!({"mic":capability("microphone",&processes),"cam":capability("webcam",&processes)})}
+pub fn privacy()->Value{let processes=running_process_details();json!({"mic":capability("microphone",&processes),"cam":capability("webcam",&processes)})}
 pub fn snapshot()->Value{json!({"privacy":privacy(),"battery":battery(),"layout":layout(),"capsLock":caps(),"vdesk":virtual_desktop()})}
 
 pub fn virtual_desktop()->Option<Value>{
@@ -100,12 +166,89 @@ pub fn virtual_desktop()->Option<Value>{
     Some(json!({"index":index+1,"count":ids.len()/16,"name":name}))
 }
 
-fn downloads_folder(settings:&Value)->Option<PathBuf>{
-    if let Some(path)=settings["downloadsDir"].as_str().filter(|s|!s.trim().is_empty()){return Some(PathBuf::from(path));}
+fn default_downloads_folder()->Option<PathBuf>{
     unsafe{
         let path=SHGetKnownFolderPath(&FOLDERID_Downloads,KF_FLAG_DEFAULT,None).ok()?;
         let value=path.to_string().ok().map(PathBuf::from);windows::Win32::System::Com::CoTaskMemFree(Some(path.0.cast()));value
     }
+}
+fn parse_firefox_prefs_download_dir(text:&str)->Option<PathBuf>{
+    for line in text.lines(){
+        let trimmed=line.trim();
+        let Some(rest)=trimmed.strip_prefix("user_pref(\"browser.download.dir\"")else{continue;};
+        let Some((_,after_comma))=rest.split_once(',')else{continue;};
+        let raw=after_comma.trim().trim_end_matches(");").trim();
+        if let Ok(decoded)=serde_json::from_str::<String>(raw){
+            let cleaned=decoded.trim();
+            if !cleaned.is_empty(){return Some(PathBuf::from(cleaned));}
+        }
+    }
+    None
+}
+fn parse_chromium_prefs_download_dir(text:&str)->Option<PathBuf>{
+    let parsed:Value=serde_json::from_str(text).ok()?;
+    let dir=parsed.get("download")?.get("default_directory")?.as_str()?.trim();
+    if dir.is_empty(){None}else{Some(PathBuf::from(dir))}
+}
+fn discover_browser_download_folders()->Vec<PathBuf>{
+    let mut found=Vec::new();
+    if let Some(roaming)=std::env::var_os("APPDATA").map(PathBuf::from){
+        for profiles in [roaming.join("Mozilla\\Firefox\\Profiles"),roaming.join("zen\\Profiles")]{
+            if let Ok(entries)=std::fs::read_dir(&profiles){
+                for entry in entries.flatten().take(16){
+                    let prefs=entry.path().join("prefs.js");
+                    if let Ok(text)=std::fs::read_to_string(&prefs){
+                        if let Some(dir)=parse_firefox_prefs_download_dir(&text){found.push(dir);}
+                    }
+                }
+            }
+        }
+        let opera=roaming.join("Opera Software\\Opera Stable\\Preferences");
+        if let Ok(text)=std::fs::read_to_string(&opera){
+            if let Some(dir)=parse_chromium_prefs_download_dir(&text){found.push(dir);}
+        }
+    }
+    if let Some(local)=std::env::var_os("LOCALAPPDATA").map(PathBuf::from){
+        for user_data in [
+            local.join("Google\\Chrome\\User Data"),
+            local.join("Microsoft\\Edge\\User Data"),
+            local.join("Yandex\\YandexBrowser\\User Data"),
+            local.join("BraveSoftware\\Brave-Browser\\User Data"),
+            local.join("Vivaldi\\User Data"),
+        ]{
+            if let Ok(entries)=std::fs::read_dir(&user_data){
+                for entry in entries.flatten().take(24){
+                    let name=entry.file_name().to_string_lossy().into_owned();
+                    if name!="Default"&&!name.starts_with("Profile "){continue;}
+                    let prefs=entry.path().join("Preferences");
+                    if let Ok(text)=std::fs::read_to_string(&prefs){
+                        if let Some(dir)=parse_chromium_prefs_download_dir(&text){found.push(dir);}
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+fn folder_key(path:&Path)->String{path.to_string_lossy().replace('/',"\\").trim_end_matches('\\').to_lowercase()}
+fn resolve_firefox_part_name(part_name:&str,part_created:Option<SystemTime>,siblings:&[(String,u64,Option<SystemTime>,bool)])->Option<String>{
+    let stem=part_name.strip_suffix(".part").or_else(||part_name.strip_suffix(".PART"))?;
+    let part_ext=Path::new(stem).extension().map(|e|e.to_string_lossy().to_lowercase());
+    // Firefox creates an empty placeholder with the true filename alongside `<random>.<ext>.part`.
+    let mut best:Option<(u128,String)>=None;
+    for (sib_name,sib_size,sib_created,sib_partial) in siblings{
+        if *sib_partial||*sib_size!=0||sib_name==part_name||sib_name==stem{continue;}
+        let sib_ext=Path::new(sib_name).extension().map(|e|e.to_string_lossy().to_lowercase());
+        if part_ext.is_some()&&sib_ext!=part_ext{continue;}
+        let delta=match (part_created,*sib_created){
+            (Some(a),Some(b))=>a.duration_since(b).or_else(|_|b.duration_since(a)).map(|d|d.as_millis()).unwrap_or(u128::MAX),
+            _=>0,
+        };
+        if delta<=10_000&&best.as_ref().is_none_or(|(best_d,_)|delta<*best_d){
+            best=Some((delta,sib_name.clone()));
+        }
+    }
+    best.map(|(_,name)|name)
 }
 fn glob(pattern:&str,name:&str)->bool{
     let pattern:Vec<char>=pattern.to_lowercase().chars().collect();let name:Vec<char>=name.to_lowercase().chars().collect();
@@ -119,17 +262,35 @@ fn glob(pattern:&str,name:&str)->bool{
     while p<pattern.len()&&pattern[p]=='*'{p+=1;}p==pattern.len()
 }
 fn ignored(name:&str,settings:&Value)->bool{
-    name.to_lowercase().ends_with(".tmp")||settings["downloadsIgnore"].as_array().map(|rules|rules.iter().filter_map(Value::as_str).any(|rule|glob(rule,name))).unwrap_or(false)
+    let lower=name.to_lowercase();
+    lower.ends_with(".tmp")||lower.ends_with(".temp")||settings["downloadsIgnore"].as_array().map(|rules|rules.iter().filter_map(Value::as_str).any(|rule|glob(rule,name))).unwrap_or(false)
 }
 fn partial_name(name:&str)->Option<String>{
     let lower=name.to_lowercase();for suffix in PARTIAL_SUFFIXES{if lower.ends_with(suffix){return Some(name[..name.len()-suffix.len()].to_owned());}}None
 }
-const PARTIAL_SUFFIXES: [&str;7] = [".crdownload",".part",".partial",".download",".!qb",".!ut",".!bt"];
+const PARTIAL_SUFFIXES: [&str;8] = [".crdownload",".part",".partial",".download",".!qb",".!ut",".!bt",".~"];
 #[derive(Clone,Debug)]
 struct FileState{size:u64,modified:Option<SystemTime>,created:Option<SystemTime>,stable:u8,done:bool,moved_at:Option<Instant>,owner:crate::file_owners::FileOwner}
-struct Downloads{folder:Option<PathBuf>,rules:Value,files:HashMap<PathBuf,FileState>,last:Instant,owners:crate::file_owners::Queue,cached_clients:(Instant,bool)}
+struct Downloads{folders:Vec<PathBuf>,cached_browsers:(Instant,Vec<PathBuf>),rules:Value,files:HashMap<PathBuf,FileState>,last:Instant,owners:crate::file_owners::Queue,cached_clients:(Instant,bool)}
 impl Downloads{
-    fn new()->Self{Self{folder:None,rules:Value::Null,files:HashMap::new(),last:Instant::now(),owners:crate::file_owners::Queue::new(),cached_clients:(Instant::now()-Duration::from_secs(60),false)}}
+    fn new()->Self{Self{folders:Vec::new(),cached_browsers:(Instant::now()-Duration::from_secs(60),Vec::new()),rules:Value::Null,files:HashMap::new(),last:Instant::now(),owners:crate::file_owners::Queue::new(),cached_clients:(Instant::now()-Duration::from_secs(60),false)}}
+    fn watch_folders(&mut self,settings:&Value,now:Instant)->Vec<PathBuf>{
+        if let Some(path)=settings["downloadsDir"].as_str().filter(|s|!s.trim().is_empty()){
+            return vec![PathBuf::from(path)];
+        }
+        if now.saturating_duration_since(self.cached_browsers.0)>=Duration::from_secs(30){
+            self.cached_browsers=(now,discover_browser_download_folders());
+        }
+        let mut dirs=Vec::new();
+        let mut seen=HashSet::new();
+        for candidate in default_downloads_folder().into_iter().chain(self.cached_browsers.1.iter().cloned()){
+            if candidate.is_dir()&&seen.insert(folder_key(&candidate)){
+                dirs.push(candidate);
+                if dirs.len()>=8{break;}
+            }
+        }
+        dirs
+    }
     fn poll(&mut self,settings:&Value)->(Vec<Value>,Vec<Value>){
         self.poll_at(settings,Instant::now())
     }
@@ -144,36 +305,50 @@ impl Downloads{
         self.poll_at_with_clients(settings,now,clients_running)
     }
     fn poll_at_with_clients(&mut self,settings:&Value,now:Instant,clients_running:bool)->(Vec<Value>,Vec<Value>){
-        let folder=downloads_folder(settings);let first=folder!=self.folder||self.rules!=settings["downloadsIgnore"];
-        if first{self.files.clear();self.folder=folder.clone();self.rules=settings["downloadsIgnore"].clone();}
+        let folders=self.watch_folders(settings,now);let first=folders!=self.folders||self.rules!=settings["downloadsIgnore"];
+        if first{self.files.clear();self.folders=folders.clone();self.rules=settings["downloadsIgnore"].clone();}
         for reply in self.owners.drain(){if let Some(file)=self.files.get_mut(&reply.path){crate::file_owners::Queue::apply(reply,&mut file.owner,now);}}
         let elapsed=now.saturating_duration_since(self.last).as_secs_f64().max(0.001);self.last=now;
-        let Some(folder)=folder else{return(vec![],vec![]);};let Ok(entries)=std::fs::read_dir(&folder)else{return(vec![],vec![]);};
+        if folders.is_empty(){return(vec![],vec![]);}
         let mut observed=HashMap::new();let mut active=Vec::new();let mut completed=Vec::new();let mut candidates=Vec::new();
-        for entry in entries.flatten().take(20000){
-            let path=entry.path();let Ok(kind)=entry.file_type()else{continue;};if !kind.is_file()||kind.is_symlink(){continue;}
-            let name=entry.file_name().to_string_lossy().into_owned();if ignored(&name,settings){continue;}
-            let partial=partial_name(&name);
-            // Windows directory entries can retain size zero until a writer closes its handle.
-            // Query live files directly; keep the cheap directory metadata for the old baseline.
-            let live=partial.is_some()||self.files.get(&path).is_some_and(|file|!file.done||file.owner.torrent)||(!first&&!self.files.contains_key(&path));
-            let Ok(metadata)=(if live{std::fs::metadata(&path)}else{entry.metadata()})else{continue;};
-            let size=metadata.len();let modified=metadata.modified().ok();let created=metadata.created().ok();
-            let direct=self.files.get(&path).filter(|p|p.created==created&&size>=p.size);
-            // Preserve ownership when a client removes its temporary extension after finishing.
-            let renamed=if direct.is_none()&&partial.is_none(){PARTIAL_SUFFIXES.iter().find_map(|suffix|{
-                let old=folder.join(format!("{name}{suffix}"));self.files.get(&old).filter(|p|p.created==created&&size>=p.size&&!old.exists())
-            })}else{None};
-            let previous=direct.or(renamed);
-            let changed=previous.map(|p|p.size!=size||p.modified!=modified).unwrap_or(true);
-            let stable=if changed{0}else{previous.map(|p|p.stable.saturating_add(1)).unwrap_or(0)};
-            let done=previous.map(|p|p.done&&!changed).unwrap_or(first&&partial.is_none());
-            let moved_at=if previous.is_some_and(|p|size>p.size){Some(now)}else{previous.filter(|p|size>=p.size).and_then(|p|p.moved_at)};
-            let mut owner=previous.map(|p|p.owner.clone()).unwrap_or_else(||crate::file_owners::FileOwner::new(now));
-            if renamed.is_some(){owner.renamed(now);}
-            let moving=moved_at.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_secs(15));
-            if (!done&&partial.is_none())||(partial.is_some()&&moving){candidates.push((path.clone(),name,partial,moving,previous.map(|p|size.saturating_sub(p.size) as f64/elapsed).unwrap_or(0.)));}
-            observed.insert(path,FileState{size,modified,created,stable,done,moved_at,owner});
+        for folder in &folders{
+            let Ok(entries)=std::fs::read_dir(folder)else{continue;};
+            let mut folder_siblings:Vec<(String,u64,Option<SystemTime>,bool)>=Vec::new();
+            let mut folder_candidates=Vec::new();
+            for entry in entries.flatten().take(20000){
+                let path=entry.path();let Ok(kind)=entry.file_type()else{continue;};if !kind.is_file()||kind.is_symlink(){continue;}
+                let name=entry.file_name().to_string_lossy().into_owned();if ignored(&name,settings){continue;}
+                let partial=partial_name(&name);
+                // Windows directory entries can retain size zero until a writer closes its handle.
+                // Query live files directly; keep the cheap directory metadata for the old baseline.
+                let live=partial.is_some()||self.files.get(&path).is_some_and(|file|!file.done||file.owner.torrent)||(!first&&!self.files.contains_key(&path));
+                let Ok(metadata)=(if live{std::fs::metadata(&path)}else{entry.metadata()})else{continue;};
+                let size=metadata.len();let modified=metadata.modified().ok();let created=metadata.created().ok();
+                if size==0||partial.is_some(){folder_siblings.push((name.clone(),size,created,partial.is_some()));}
+                let direct=self.files.get(&path).filter(|p|p.created==created&&size>=p.size);
+                // Preserve ownership when a client removes its temporary extension after finishing.
+                let renamed=if direct.is_none()&&partial.is_none(){PARTIAL_SUFFIXES.iter().find_map(|suffix|{
+                    let old=folder.join(format!("{name}{suffix}"));self.files.get(&old).filter(|p|p.created==created&&size>=p.size&&!old.exists())
+                })}else{None};
+                let previous=direct.or(renamed);
+                let changed=previous.map(|p|p.size!=size||p.modified!=modified).unwrap_or(true);
+                let stable=if changed{0}else{previous.map(|p|p.stable.saturating_add(1)).unwrap_or(0)};
+                let done=previous.map(|p|p.done&&!changed).unwrap_or(first&&partial.is_none());
+                let moved_at=if previous.is_some_and(|p|size>p.size){Some(now)}else{previous.filter(|p|size>=p.size).and_then(|p|p.moved_at)};
+                let mut owner=previous.map(|p|p.owner.clone()).unwrap_or_else(||crate::file_owners::FileOwner::new(now));
+                if renamed.is_some(){owner.renamed(now);}
+                let moving=moved_at.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_secs(15));
+                if (!done&&partial.is_none())||(partial.is_some()&&moving){folder_candidates.push((path.clone(),name,partial,moving,previous.map(|p|size.saturating_sub(p.size) as f64/elapsed).unwrap_or(0.),created));}
+                observed.insert(path,FileState{size,modified,created,stable,done,moved_at,owner});
+            }
+            for (path,name,mut partial,moving,speed,created) in folder_candidates{
+                if name.to_lowercase().ends_with(".part"){
+                    if let Some(real)=resolve_firefox_part_name(&name,created,&folder_siblings){
+                        partial=Some(real);
+                    }
+                }
+                candidates.push((path,name,partial,moving,speed));
+            }
         }
         // First inspect new lifecycles, then refresh old ones; a large torrent cannot starve new downloads.
         candidates.sort_by_key(|(path,..)|!observed[path].owner.priority());
@@ -197,6 +372,11 @@ impl Downloads{
 
 static DOWNLOAD_SNAPSHOT: Mutex<Option<Value>> = Mutex::new(None);
 pub fn downloads_snapshot() -> Value { DOWNLOAD_SNAPSHOT.lock().unwrap_or_else(|e|e.into_inner()).clone().unwrap_or_else(||json!([])) }
+
+static PRIVACY_SNAPSHOT: Mutex<Option<Value>> = Mutex::new(None);
+pub fn cached_privacy() -> Option<Value> {
+    PRIVACY_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 pub fn start(app:tauri::AppHandle,state:Arc<crate::AppState>){
     let downloads_app=app.clone();let downloads_state=state.clone();
@@ -241,7 +421,9 @@ pub fn start(app:tauri::AppHandle,state:Arc<crate::AppState>){
                 let power=json!(battery());if power!=previous["battery"]{let _=app.emit("power:update",&power);previous["battery"]=power;}
                 let show_privacy = telem_state.settings.lock().map(|s| s["showPrivacy"].as_bool().unwrap_or(true)).unwrap_or(true);
                 if show_privacy {
-                    let active=privacy();if active!=previous["privacy"]{let _=app.emit("privacy:update",&active);previous["privacy"]=active;}
+                    let active=privacy();
+                    *PRIVACY_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(active.clone());
+                    if active!=previous["privacy"]{let _=app.emit("privacy:update",&active);previous["privacy"]=active;}
                 }
                 slow=Instant::now();
             }
@@ -331,5 +513,38 @@ pub fn start(app:tauri::AppHandle,state:Arc<crate::AppState>){
         std::fs::write(folder.join("new.txt"),b"new").unwrap();assert!(d.poll_at_with_clients(&settings,Instant::now(),false).1.is_empty());assert!(d.poll_at_with_clients(&settings,Instant::now(),false).1.is_empty());
         assert_eq!(until(&mut d,&settings,|(_,done)|done.iter().any(|file|file["name"]=="new.txt")).1.len(),1);assert!(d.poll_at_with_clients(&settings,Instant::now(),false).1.is_empty());
         for name in ["old.txt","new.txt"]{let _=std::fs::remove_file(folder.join(name));}let _=std::fs::remove_dir(folder);
+    }
+    #[test]fn consent_store_rejects_stale_old_versions_and_post_restart_entries(){
+        let running=vec![RunningProcess{
+            name:"discord.exe".into(),
+            full_path:Some(r"c:\users\u\appdata\local\discord\app-1.0.9243\discord.exe".into()),
+            started_filetime:Some(2_000_000_000),
+        }];
+        // Stale entry from older Discord version must not keep camera dot lit
+        assert!(!consent_entry_active("C:#Users#u#AppData#Local#Discord#app-1.0.9229#Discord.exe",3_000_000_000,Some(0),&running));
+        // Stale entry from BEFORE current process started must not trigger
+        assert!(!consent_entry_active("C:#Users#u#AppData#Local#Discord#app-1.0.9243#Discord.exe",1_000_000_000,Some(0),&running));
+        // Current running version with timestamp after process start is active
+        assert!(consent_entry_active("C:#Users#u#AppData#Local#Discord#app-1.0.9243#Discord.exe",3_000_000_000,Some(0),&running));
+        // Stopped entry is never active
+        assert!(!consent_entry_active("C:#Users#u#AppData#Local#Discord#app-1.0.9243#Discord.exe",3_000_000_000,Some(4_000_000_000),&running));
+    }
+    #[test]fn yandex_save_as_and_temp_files_are_not_announced_done(){
+        let settings=json!({});
+        assert!(ignored("installer.temp",&settings));
+        assert!(ignored("cache.TMP",&settings));
+        assert_eq!(partial_name("Не подтверждено 284605.~"),Some("Не подтверждено 284605".into()));
+    }
+    #[test]fn browser_download_dir_parsers_and_firefox_part_resolution(){
+        let ff=r#"user_pref("browser.download.dir", "D:\\My Downloads\\Web");"#;
+        assert_eq!(parse_firefox_prefs_download_dir(ff),Some(PathBuf::from(r"D:\My Downloads\Web")));
+        let ch=r#"{"download":{"default_directory":"E:\\ChromeDL"}}"#;
+        assert_eq!(parse_chromium_prefs_download_dir(ch),Some(PathBuf::from(r"E:\ChromeDL")));
+        let now=SystemTime::now();
+        let siblings=vec![
+            ("Movie.mkv".into(),0,Some(now),false),
+            ("aBcDeFgH.mkv.part".into(),1024,Some(now),true),
+        ];
+        assert_eq!(resolve_firefox_part_name("aBcDeFgH.mkv.part",Some(now),&siblings),Some("Movie.mkv".into()));
     }
 }

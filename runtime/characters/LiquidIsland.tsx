@@ -6,10 +6,10 @@ import { mountLiquidIsland, type LiquidAudio, type LiquidOptions } from './liqui
 
 export interface LiquidIslandProps {
   mood: CharacterMood; accent?: string | null; ears?: boolean; round?: boolean; rain?: boolean;
-  tint?: string | null; scaled?: boolean; readAudio: () => LiquidAudio;
+  tint?: string | null; scaled?: boolean; still?: boolean; readAudio: () => LiquidAudio;
 }
 export function LiquidIsland({ mood, accent, ears = false, round = false, rain = false,
-  tint = null, scaled = false, readAudio }: LiquidIslandProps) {
+  tint = null, scaled = false, still = false, readAudio }: LiquidIslandProps) {
   const svg = React.useRef<SVGSVGElement>(null);
   const options = React.useRef<LiquidOptions>({ mood, accent, ears, round, rain, scaled });
   options.current = { mood, accent, ears, round, rain, scaled };
@@ -29,14 +29,14 @@ export function LiquidIsland({ mood, accent, ears = false, round = false, rain =
     const effectiveInterval = () => {
       const base = mounted.interval();
       if (base === 16 && options.current.mood === 'idle' && !getCursor() && !options.current.rain) {
-        return 33;
+        return 42;
       }
       // Cap 144Hz+ monitors at smooth 60fps for the liquid wave so music/active
       // visualization doesn't burn 2.4x GPU/DWM compositing budget unnecessarily.
       return base === 0 ? 16 : base;
     };
-    const unsubscribe = subscribeAnimationFrames(mounted.draw, effectiveInterval);
+    const unsubscribe = still ? () => {} : subscribeAnimationFrames(mounted.draw, effectiveInterval);
     return () => { unsubscribe(); engine.current = null; mounted.dispose(); };
-  }, []);
+  }, [still]);
   return <svg ref={svg} data-character="liquid" data-character-mood={mood} className="pointer-events-none absolute top-0 left-0 overflow-visible" aria-hidden/>;
 }

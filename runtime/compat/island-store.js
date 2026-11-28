@@ -279,6 +279,7 @@ var useIslandStore = ce((e, t) => ({
     holdOpen: !1,
     webAiTransferring: null,
     tall: !1,
+    captureGallery: !1,
     openedBy: null,
     enteredSinceOpen: !1,
     tab: `home`,
@@ -355,7 +356,7 @@ var useIslandStore = ce((e, t) => ({
     },
     close: () => {
       t().expanded &&
-        (e({ expanded: !1, pinned: !1, holdOpen: !1, tall: !1, openedBy: null, overlayView: null }), r.releaseFocus());
+        (e({ expanded: !1, pinned: !1, holdOpen: !1, tall: !1, captureGallery: !1, openedBy: null, overlayView: null }), r.releaseFocus());
     },
     setTab: (t) => e({ tab: t, overlayView: null }),
     togglePin: () => e((e) => ({ pinned: !e.pinned })),

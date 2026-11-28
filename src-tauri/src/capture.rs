@@ -63,7 +63,9 @@ pub fn screenshot(rect: RECT) -> Result<image::RgbaImage,String> {
         if dc.is_invalid() || bitmap.is_invalid() { ReleaseDC(HWND::default(),screen); return Err("Cannot allocate capture bitmap".into()); }
         let old=SelectObject(dc,bitmap);
         let result=(||{
-            BitBlt(dc,0,0,width,height,screen,rect.left,rect.top,SRCCOPY|CAPTUREBLT).map_err(|e|e.to_string())?;
+            if BitBlt(dc,0,0,width,height,screen,rect.left,rect.top,SRCCOPY|CAPTUREBLT).is_err() {
+                BitBlt(dc,0,0,width,height,screen,rect.left,rect.top,SRCCOPY).map_err(|e|e.to_string())?;
+            }
             // GetDIBits requires the bitmap to be deselected from the DC.
             SelectObject(dc,old);
             let mut info=BITMAPINFO::default();
@@ -102,6 +104,78 @@ pub fn save(image: &image::RgbaImage, settings: &Value) -> Result<Value,String> 
     image.save(&path).map_err(|e|e.to_string())?;
     let thumb=image::imageops::thumbnail(image,480,270);
     Ok(json!({"kind":"screenshot","path":path.to_string_lossy(),"thumb":data_url(&thumb)?,"width":image.width(),"height":image.height()}))
+}
+
+const RECENT_FILES: [(&str, &[&str], &str); 2] = [
+    ("screenshot", &["png", "jpg", "jpeg", "webp"], "image"),
+    ("recording", &["mp4", "gif", "webm", "mkv"], "video"),
+];
+
+fn capture_extension(path: &Path) -> String {
+    path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase()
+}
+
+pub fn copy_recent(settings: &Value, path: &Path) -> Result<(), String> {
+    let resolved = path.canonicalize().map_err(|error| error.to_string())?;
+    let extension = capture_extension(&resolved);
+    let kind = RECENT_FILES.iter().find(|(directory, extensions, _)| {
+        extensions.contains(&extension.as_str()) && output_dir(settings, directory)
+            .and_then(|root| root.canonicalize().map_err(|error| error.to_string()))
+            .ok().as_deref() == resolved.parent()
+    }).map(|(_, _, kind)| *kind).ok_or("File is outside the capture folders")?;
+    if kind == "video" {
+        return crate::clipboard::set_files(&[path.to_string_lossy().into_owned()]);
+    }
+    let mut reader = image::ImageReader::open(&resolved).map_err(|error| error.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(160 * 1024 * 1024);
+    reader.limits(limits);
+    let pixels = reader.decode().map_err(|error| error.to_string())?.into_rgba8();
+    crate::clipboard::set_png(&data_url(&pixels)?)
+}
+
+pub fn recent(settings: &Value, limit: usize) -> Vec<Value> {
+    let limit = limit.clamp(1, 24);
+    let mut entries: Vec<(u64, PathBuf, &'static str, u64)> = Vec::new();
+    for (dir_kind, exts, kind_label) in RECENT_FILES {
+        let Ok(dir) = output_dir(settings, dir_kind) else { continue; };
+        let Ok(read) = std::fs::read_dir(&dir) else { continue; };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if !path.is_file() { continue; }
+            let ext = capture_extension(&path);
+            if !exts.contains(&ext.as_str()) { continue; }
+            let Ok(meta) = entry.metadata() else { continue; };
+            let mtime = meta.modified().ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            entries.push((mtime, path, kind_label, meta.len()));
+        }
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.truncate(limit);
+    entries.into_iter().map(|(mtime, path, kind, size)| {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let thumb = if kind == "image" && size <= 20 * 1024 * 1024 {
+            image::open(&path).ok().and_then(|img| {
+                let small = img.thumbnail(352, 220).into_rgba8();
+                data_url(&small).ok()
+            })
+        } else {
+            None
+        };
+        json!({
+            "path": path.to_string_lossy(),
+            "name": name,
+            "kind": kind,
+            "size": size,
+            "modifiedAt": mtime,
+            "thumb": thumb,
+        })
+    }).collect()
 }
 
 pub fn ocr(path: &Path) -> Result<String,String> {

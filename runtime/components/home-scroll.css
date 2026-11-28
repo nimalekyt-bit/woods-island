@@ -15,6 +15,66 @@
   display: none;
 }
 
+[data-launcher] .wi-launcher-icon, .wi-launcher-result-icon img {
+  display: block;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 22%;
+}
+
+.wi-launcher-result-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+}
+
+.wi-launcher-result-icon img { width: 20px; height: 20px; }
+
+[data-launcher-picker] {
+  width: 310px;
+  max-width: 100%;
+  border: 1px solid var(--color-line);
+}
+
+[data-launcher-results] {
+  max-height: 112px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+[data-launcher-actions] {
+  border-top: 1px solid var(--color-line);
+}
+
+[data-launcher-actions] button {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  padding: 0 8px;
+  color: var(--color-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.15;
+  text-align: left;
+}
+
+[data-launcher-actions] button svg {
+  flex-shrink: 0;
+}
+
+[data-launcher-actions] button:hover:not(:disabled) {
+  background: var(--color-tile-hover);
+  color: var(--color-ink);
+}
+
+[data-launcher-actions] button:disabled {
+  opacity: .5;
+}
+
 [data-home-tile]:not(.flex-col),
 [data-record-stop]:not(.justify-center) {
   padding: 6px 11px;

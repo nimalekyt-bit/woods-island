@@ -1,8 +1,20 @@
 .wi-holiday-effects{position:absolute;inset:-7px 0 auto;pointer-events:none;z-index:3}
 .wi-holiday-effects>canvas,.wi-holiday-effects>svg{position:absolute;top:0;left:0;pointer-events:none}
+.wi-holiday-effects>.wi-snow-cap{z-index:0;overflow:visible}
+.wi-holiday-effects>canvas{z-index:1}
+[data-island-layout="top"]{padding-top:var(--wi-island-top-padding,0px)}
+[data-island-layout="top"]:has([data-top-garland],[data-snow-cap]){padding-top:max(var(--wi-island-top-padding,0px),14px)}
 .wi-holiday-dates{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:#ffffff88}
 .wi-holiday-dates input{max-width:124px;height:34px;border-radius:8px;padding:0 8px;background:#00000055;color:#ffffffd9;color-scheme:dark;border:1px solid #ffffff12}
 .wi-holiday-dates input:focus-visible{outline:2px solid #8ea2ff;outline-offset:2px}
 .wi-holiday-date{display:inline-flex;gap:3px}
 .wi-holiday-date select{height:34px;border:1px solid #ffffff12;border-radius:8px;background:#00000055;color:#ffffffd9;color-scheme:dark;padding:0 8px;font-size:12px}
 .wi-holiday-date select:focus-visible{outline:2px solid #8ea2ff;outline-offset:2px}
+[data-island-layout="bottom"] > [data-island-shell] {
+  translate: 0 var(--wi-bottom-pull, 0px);
+  transition: translate 200ms cubic-bezier(.22,.65,.3,1);
+}
+[data-island-layout="bottom"] {
+  position: relative;
+  height: calc(100% - var(--wi-layout-overscan-bottom, 0px));
+}

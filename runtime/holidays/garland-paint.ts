@@ -7,13 +7,14 @@ interface SpriteAtlas {
   canvas: HTMLCanvasElement;
   cell: number;
 }
-const cache = new Map<number, SpriteAtlas>();
-function sprites(scale: number): SpriteAtlas {
-  const key = Math.round(scale * 100) / 100;
+const cache = new Map<string, SpriteAtlas>();
+function sprites(scale: number, onSnow = false): SpriteAtlas {
+  const rasterScale = Math.round(scale * 100) / 100;
+  const key = `${rasterScale}:${onSnow}`;
   const cached = cache.get(key);
   if (cached) return cached;
   // Pack all 5x12 lamp frames into ONE GPU canvas instead of 65 separate canvases.
-  const cell = Math.ceil(22 * key);
+  const cell = Math.ceil(22 * rasterScale);
   const ratio = cell / 22;
   const glowCanvas = document.createElement("canvas");
   glowCanvas.width = glowCanvas.height = cell;
@@ -26,18 +27,24 @@ function sprites(scale: number): SpriteAtlas {
     glowCtx.setTransform(1, 0, 0, 1, 0, 0);
     glowCtx.clearRect(0, 0, cell, cell);
     glowCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const gradient = glowCtx.createRadialGradient(11, 11, 0, 11, 11, 11);
+    const gradient = glowCtx.createRadialGradient(11, 11, 0, 11, 11, onSnow ? 9 : 11);
     gradient.addColorStop(0, color);
+    if (onSnow) gradient.addColorStop(.48, `${color}80`);
     const rgb = parseInt(color.slice(1), 16);
     gradient.addColorStop(1, `rgba(${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255},0)`);
-    glowCtx.globalAlpha = 0.65;
+    glowCtx.globalAlpha = onSnow ? 0.48 : 0.65;
     glowCtx.fillStyle = gradient;
     glowCtx.fillRect(0, 0, 22, 22);
     glowCtx.globalAlpha = 1;
     glowCtx.fillStyle = color;
     glowCtx.beginPath();
-    glowCtx.ellipse(11, 11, 2.2, 2.9, 0, 0, Math.PI * 2);
+    glowCtx.ellipse(11, 11, onSnow ? 2.55 : 2.2, onSnow ? 3.2 : 2.9, 0, 0, Math.PI * 2);
     glowCtx.fill();
+    if (onSnow) {
+      glowCtx.strokeStyle = "rgba(39,49,81,.54)";
+      glowCtx.lineWidth = .65;
+      glowCtx.stroke();
+    }
     glowCtx.globalAlpha = 0.8;
     glowCtx.fillStyle = "#fff";
     glowCtx.beginPath();
@@ -50,11 +57,17 @@ function sprites(scale: number): SpriteAtlas {
       ctx.save();
       ctx.translate(ox, oy);
       ctx.scale(ratio, ratio);
-      ctx.globalAlpha = 0.45;
+      ctx.globalAlpha = onSnow ? .82 : .45;
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.ellipse(11, 11, 2.2, 2.9, 0, 0, Math.PI * 2);
+      ctx.ellipse(11, 11, onSnow ? 2.55 : 2.2, onSnow ? 3.2 : 2.9, 0, 0, Math.PI * 2);
       ctx.fill();
+      if (onSnow) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = "rgba(39,49,81,.42)";
+        ctx.lineWidth = .65;
+        ctx.stroke();
+      }
       ctx.restore();
       ctx.save();
       ctx.globalAlpha = level / (LEVELS - 1);
@@ -63,7 +76,7 @@ function sprites(scale: number): SpriteAtlas {
     }
   });
   const entry = { canvas: atlas, cell };
-  if (cache.size >= 4) cache.delete(cache.keys().next().value!);
+  if (cache.size >= 8) cache.delete(cache.keys().next().value!);
   cache.set(key, entry);
   return entry;
 }
@@ -83,13 +96,16 @@ export function paintGarland(
   scale: number,
   corner?: number,
   beat = 0,
+  snowyCap = false,
 ) {
   const points = garlandPoints(width, height, capsule, corner),
     atlas = sprites(scale);
+  const snowAtlas = snowyCap && capsule ? sprites(scale, true) : null;
+  const buried = (point: (typeof points)[number]) => snowAtlas !== null && point.crown;
   const y = (point: (typeof points)[number]) =>
     profile && point.bottom
       ? contourY(profile, point.x, width, height) + 9.5
-      : point.y;
+      : point.y + (buried(point) ? 2.35 + .65 * Math.cos(point.phase * 1.8) : 0);
   context.globalAlpha = 1;
   context.strokeStyle = "rgba(34,74,44,.85)";
   context.lineWidth = 1;
@@ -97,6 +113,21 @@ export function paintGarland(
   points.forEach((point, index) => {
     const previous = points[index - 1];
     if (!previous) {
+      context.moveTo(point.x, y(point));
+      return;
+    }
+    // The snow covers the wire across the crown. Fade the transition by
+    // ending each exposed run between the last side lamp and the first buried lamp.
+    if (buried(previous) || buried(point)) {
+      if (buried(previous) !== buried(point)) {
+        const exposed = buried(previous) ? point : previous;
+        const covered = buried(previous) ? previous : point;
+        context.moveTo(exposed.x, y(exposed));
+        context.quadraticCurveTo(
+          exposed.x + (covered.x - exposed.x) * .29, y(exposed) + (y(covered) - y(exposed)) * .29 + .7,
+          exposed.x + (covered.x - exposed.x) * .56, y(exposed) + (y(covered) - y(exposed)) * .56,
+        );
+      }
       context.moveTo(point.x, y(point));
       return;
     }
@@ -115,7 +146,7 @@ export function paintGarland(
         y(point),
       );
   });
-  if (capsule && points.length > 2) {
+  if (capsule && !snowAtlas && points.length > 2) {
     const first=points[0],last=points[points.length-1];
     context.quadraticCurveTo((last.x+first.x)/2,(y(last)+y(first))/2+1.6,first.x,y(first));
   }
@@ -125,16 +156,20 @@ export function paintGarland(
     const color =
       (((point.phase + (mode === "music" ? beat : 0)) % colors.length) + colors.length) % colors.length;
     const level = Math.max(0, Math.min(LEVELS - 1, Math.round(brightness * (LEVELS - 1))));
+    const onSnow = buried(point);
+    const frame = onSnow ? snowAtlas! : atlas;
+    const x = onSnow ? Math.max(-.7, Math.min(width + .7, point.x)) : point.x;
     context.drawImage(
-      atlas.canvas,
-      level * atlas.cell,
-      color * atlas.cell,
-      atlas.cell,
-      atlas.cell,
-      point.x - 11,
+      frame.canvas,
+      level * frame.cell,
+      color * frame.cell,
+      frame.cell,
+      frame.cell,
+      x - 11,
       y(point) - 11,
       22,
       22,
     );
   });
+  context.globalAlpha = 1;
 }

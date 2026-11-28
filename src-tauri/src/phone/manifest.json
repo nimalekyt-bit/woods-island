@@ -1,0 +1,26 @@
+{
+  "name": "Woods Island · Phone",
+  "short_name": "Woods Island",
+  "description": "Local Wi-Fi file shelf and PC remote for Woods Island",
+  "id": "/phone/app",
+  "start_url": "/phone/app",
+  "scope": "/phone/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#000000",
+  "theme_color": "#8ea2ff",
+  "icons": [
+    {
+      "src": "/phone/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/phone/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

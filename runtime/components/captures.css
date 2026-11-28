@@ -1,0 +1,68 @@
+.wi-captures { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 9px; }
+.wi-capture-toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
+.wi-capture-filters, .wi-capture-actions { display: flex; align-items: center; gap: 3px; }
+.wi-capture-filters { padding: 2px; border: 1px solid var(--color-line); border-radius: 9px; background: var(--color-tile); }
+.wi-capture-filters button, .wi-capture-actions button, .wi-capture-refresh {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px;
+  border-radius: 7px; padding: 0 7px; white-space: nowrap; color: var(--color-ink-2); font-size: 11px;
+}
+.wi-capture-refresh:disabled { opacity: .5; }
+.wi-capture-filters button:hover, .wi-capture-actions button:hover, .wi-capture-refresh:hover { background: var(--color-tile-hover); color: var(--color-ink); }
+.wi-capture-filters button[aria-pressed=true] { color: var(--color-accent-ink); background: color-mix(in srgb,var(--color-accent) 19%,transparent); }
+.wi-captures button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+
+.wi-capture-workspace {
+  display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0,1fr) minmax(0, .91fr);
+  grid-template-rows: minmax(0,1fr); gap: 10px;
+}
+.wi-capture-grid {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: max-content;
+  align-content: start; align-items: start; gap: 8px; min-height: 0; overflow: auto; padding: 1px;
+  overscroll-behavior: contain;
+}
+.wi-capture-card {
+  display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--color-line); border-radius: 11px;
+  overflow: hidden; background: var(--color-tile); text-align: left;
+}
+.wi-capture-card:hover { background: var(--color-tile-hover); }
+.wi-capture-card[aria-pressed=true] { border-color: var(--color-accent); background: color-mix(in srgb,var(--color-accent) 14%,var(--color-tile)); }
+.wi-capture-thumb {
+  position: relative; display: grid; flex: none; place-items: center; width: 100%; aspect-ratio: 16/9;
+  background: color-mix(in srgb,var(--color-island) 82%,var(--color-tile-hover));
+  color: var(--color-accent-ink); overflow: hidden;
+}
+.wi-capture-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.wi-capture-caption {
+  display: flex; align-items: center; gap: 4px; padding: 0 7px; min-height: 24px; width: 100%;
+  color: var(--color-ink-2); font-size: 10.5px;
+}
+.wi-capture-caption svg, .wi-capture-actions svg { flex-shrink: 0; }
+.wi-capture-card[aria-pressed=true] .wi-capture-caption { color: var(--color-ink); }
+.wi-capture-details strong, .wi-capture-details span, .wi-capture-caption span {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+
+.wi-capture-selection {
+  display: grid; grid-template-rows: minmax(0,1fr) auto auto; gap: 6px; min-width: 0; min-height: 0; padding: 7px;
+  border: 1px solid var(--color-line); border-radius: 13px; background: var(--color-tile);
+}
+.wi-capture-detail-preview { position: relative; display: block; min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; }
+.wi-capture-detail-preview .wi-capture-thumb { height: 100%; aspect-ratio: auto; }
+.wi-capture-preview-open {
+  position: absolute; right: 5px; bottom: 5px; display: grid; place-items: center;
+  width: 23px; height: 23px; border-radius: 6px; background: rgb(0 0 0 / 68%); color: white;
+}
+.wi-capture-detail-preview:hover .wi-capture-preview-open { background: #151a28; }
+.wi-capture-details { min-width: 0; display: grid; gap: 2px; padding-inline: 3px; }
+.wi-capture-details strong { color: var(--color-ink); font-weight: 600; font-size: 12px; }
+.wi-capture-details span { color: var(--color-ink-2); font-size: 10px; }
+.wi-capture-actions { padding-top: 4px; border-top: 1px solid var(--color-line); }
+.wi-capture-actions [data-capture-action=open] { background: var(--color-tile-hover); color: var(--color-ink); }
+.wi-capture-actions button:nth-last-child(2) { margin-inline-start: auto; }
+.wi-capture-actions button:nth-last-child(-n+2) { width: 26px; padding: 0; }
+.wi-capture-empty {
+  display: grid; flex: 1; place-content: center; justify-items: center; gap: 8px; min-height: 64px;
+  border-radius: 13px; background: var(--color-tile); color: var(--color-ink-2); font-size: 12px;
+}
+.wi-capture-status { display: flex; flex: none; align-items: center; gap: 5px; color: var(--color-ink-2); font-size: 11px; overflow-wrap: anywhere; }
+.wi-capture-status[role=alert] { color: var(--color-danger); }

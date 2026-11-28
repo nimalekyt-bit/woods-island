@@ -7,11 +7,11 @@
 **Dynamic Island для Windows · 100% бесплатно · Woods Personal Corp**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-18181b?style=flat-square)](https://github.com/nimalekyt-bit/woods-island/releases)
-[![Version](https://img.shields.io/badge/version-1.4.3-b4b8ff?style=flat-square)](https://github.com/nimalekyt-bit/woods-island/releases/tag/v1.4.3)
+[![Version](https://img.shields.io/github/v/release/nimalekyt-bit/woods-island?color=b4b8ff&style=flat-square)](https://github.com/nimalekyt-bit/woods-island/releases/latest)
 ![RU / EN](https://img.shields.io/badge/interface-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9%20%7C%20English-18181b?style=flat-square)
 ![Free](https://img.shields.io/badge/access-100%25%20free-2f9e66?style=flat-square)
 
-[**Скачать установщик 1.4.3**](https://github.com/nimalekyt-bit/woods-island/releases/tag/v1.4.3) · [**Что нового**](RELEASE_NOTES_1.4.3.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
+[**Скачать установщик**](https://github.com/nimalekyt-bit/woods-island/releases/latest) · [**Что нового**](RELEASE_NOTES_1.4.4.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
 
 [**Сайт Woods Island**](https://island.woodslab.top/) · [**Портфолио автора**](https://me.woodslab.top/) · [**Woods Lab**](https://woodslab.top/) · [**support@woodslab.top**](mailto:support@woodslab.top)
 
@@ -146,20 +146,18 @@ Logitech G435) · нагрузка CPU/GPU/RAM/сети · уведомлени�
 </tr>
 </table>
 
-## Что нового в 1.4.3
+## Что нового в 1.4.4
 
-- **Настройки 2.0 и интерфейс пилюли:** полный редизайн настроек (живой поиск, сгруппированное меню, карточки, быстрые пресеты, кастомные ползунки, живой переключатель превью), нативный стиль микшера и уведомлений, лента последних событий в шапке, защита вкладок от обрезки при активных чипах Discord/VPN, скругление углов, скрытие иконки в трее и подсказки конфликтов хоткеев.
-- **Мульти-таймеры, Pomodoro и Phone QR 2.0:** до 5 параллельных таймеров с кнопками +1/+5 мин, бейджем +N и режимом Pomodoro; в Phone QR 2.0 добавлен пульт управления ПК (медиа, громкость, блокировка/сон, скриншот, ссылки и таймеры).
-- **Поиск Everything, лаунчер и голос:** мгновенный поиск файлов Voidtools Everything в `Alt+Space`, перетаскивание ярлыков и создание групп в лаунчере, избранные питомцы, переключение аудиовыхода/микрофона в 1 клик и улучшенные естественные русские голосовые команды.
-- **Мультимонитор, 4K и стабильность:** автоэвакуация на свободный экран в играх и следование за курсором, исправленная геометрия 4K/high-DPI, отмена скриншота по `Esc`, фикс падения Windows 11 MediaControl (`0xc0000374`) при просмотре YouTube, ложных перезапусков watchdog с Web AI и гонки фокуса `Alt+Space`.
-- **Полный список изменений:** [RELEASE_NOTES_1.4.3.md](RELEASE_NOTES_1.4.3.md).
+- Пилюлю можно разместить у верхнего или нижнего края, у панели задач и сразу на нескольких мониторах.
+- Боковой док открывает закреплённые ярлыки. В лаунчере появились поиск приложений и вставка ссылок через `Ctrl+V`.
+- В буфере появилась галерея снимков с крупным предпросмотром. Календарь поддерживает подписки ICS.
+- Исправлены пропадающие треки и обложки. Phone QR восстанавливает связь с известным устройством на прежнем адресе. Снежная шапка покрывает всю верхнюю дугу пилюли.
+- [Полный список изменений](RELEASE_NOTES_1.4.4.md)
 
 ## Установка
 
-Скачай **Woods-Island-1.4.3-windows-x64-Setup.exe** из
-[релиза v1.4.3](https://github.com/nimalekyt-bit/woods-island/releases/tag/v1.4.3) (**Windows 10/11 x64**).
-FFmpeg для записи MP4/GIF уже в комплекте; автообновления проверяют цифровую подпись. Перед запуском можно сверить
-SHA256 с **SHA256SUMS.txt**. Также доступен портативный архив **Woods-Island-1.4.3-windows-x64-portable.zip**.
+Скачай файл **Setup.exe** или архив **portable.zip** из [последнего выпуска](https://github.com/nimalekyt-bit/woods-island/releases/latest) для **Windows 10/11 x64**.
+FFmpeg для записи MP4/GIF уже в комплекте. Автообновления проверяют цифровую подпись. Контрольные суммы файлов есть в **SHA256SUMS.txt**.
 
 ### Горячие клавиши
 
@@ -302,20 +300,18 @@ Open-Meteo fallback — zero API keys required.
 </tr>
 </table>
 
-## What's new in 1.4.3
+## What's new in 1.4.4
 
-- **Settings 2.0 & pill UI:** redesigned settings with live search, grouped sidebar, cards, quick presets, custom sliders and live preview switcher; native in-pill mixer and notifications, Recent Events popover, unclipped header tabs with active Discord/VPN chips, corner radius, hide tray icon and hotkey conflict hints.
-- **Multi-timers, Pomodoro & Phone QR 2.0:** up to 5 concurrent timers with +1/+5m controls, +N badge and Pomodoro focus mode; Phone QR 2.0 adds a PC Remote tab (media, volume, lock/sleep, screenshot, links and timers).
-- **Everything search, launcher & voice:** Voidtools Everything instant file search in `Alt+Space`, launcher drag-reorder and group creation, favorite pets, 1-click audio output/mic switching and reliable natural Russian voice commands.
-- **Multi-monitor, 4K & stability:** game auto-evacuation to a free monitor and follow-cursor mode, refined 4K high-DPI geometry, `Esc` screenshot cancellation, fixed Windows 11 MediaControl crash (`0xc0000374`) during YouTube playback, false Web AI watchdog restarts and `Alt+Space` focus race.
-- **Full release notes:** [RELEASE_NOTES_1.4.3.md](RELEASE_NOTES_1.4.3.md).
+- Place the pill at the top, bottom, or taskbar, and show it on multiple monitors at once.
+- Open pinned shortcuts from the side dock. Search for Windows apps and paste website links with `Ctrl+V` in the launcher.
+- Browse captures with a large preview in Clipboard and subscribe to ICS feeds in Calendar.
+- Media tracks and artwork refresh reliably. Phone QR reconnects known devices at the same address. The snow cap covers the entire top edge of the pill.
+- [Full release notes](RELEASE_NOTES_1.4.4.md)
 
 ## Install
 
-Download **Woods-Island-1.4.3-windows-x64-Setup.exe** from
-[release v1.4.3](https://github.com/nimalekyt-bit/woods-island/releases/tag/v1.4.3) (**Windows 10/11 x64**).
-FFmpeg is bundled for MP4/GIF capture and signed auto-updates are built in. Verify SHA256 against
-**SHA256SUMS.txt**, or use **Woods-Island-1.4.3-windows-x64-portable.zip**.
+Download the **Setup.exe** installer or the **portable.zip** archive for **Windows 10/11 x64** from [the latest release](https://github.com/nimalekyt-bit/woods-island/releases/latest).
+FFmpeg is included for MP4/GIF capture. Auto-updates verify the package signature. Check **SHA256SUMS.txt** to verify your download.
 
 Settings, SQLite history and notes stay local in `%APPDATA%\woods-island`; API keys and phone session tokens
 are protected with Windows DPAPI.

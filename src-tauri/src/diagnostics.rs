@@ -10,10 +10,17 @@ pub fn summary(state: &AppState) -> Value {
     let mut add = |id: &str, status: &str, detail: String| modules.push(json!({"id":id,"status":status,"detail":detail}));
     add("webview", "ready", text("Интерфейс работает на WebView2.", "The interface is running on WebView2."));
     let media = crate::media::get_current_media();
-    add("media", if media.is_none() { "unavailable" } else { "ready" }, text("Плеер должен публиковать медиасессию Windows.", "Your player must publish a Windows media session."));
+    add("media", if media.is_none() { "unavailable" } else { "ready" }, text(
+        "Spotify, Яндекс Музыка, браузеры, AIMP и другие плееры работают автоматически через медиасессию Windows.",
+        "Spotify, Yandex Music, browsers, AIMP and other players work automatically via Windows media sessions.",
+    ));
     let bridge = crate::music_bridge::diagnostics();
-    add("yandex", if bridge["connected"] == true { "ready" } else if bridge["problem"].is_string() { "error" } else { "unavailable" },
-        text("Для отдельного коннектора запусти поддерживаемый плеер. Отсутствие трека не означает ошибку.", "Start a supported player for the optional connector. No active track does not mean a fault."));
+    if bridge["connected"] == true || bridge["problem"].is_string() {
+        add("yandex", if bridge["connected"] == true { "ready" } else { "error" }, text(
+            "Подключён локальный медиамост (Sefirah или внешний коннектор). Обычные плееры Windows работают и без него.",
+            "Local media bridge is active (Sefirah or external connector). Standard Windows players work without it.",
+        ));
+    }
     add("ffmpeg", if crate::recorder::executable().is_ok() { "ready" } else { "unavailable" },
         text("Инструменты записи входят в Setup и полный portable-архив.", "Recording tools are included in Setup and the complete portable archive."));
     let ai_configured = !settings["aiBaseUrl"].as_str().unwrap_or_default().is_empty() && !settings["aiModel"].as_str().unwrap_or_default().is_empty();

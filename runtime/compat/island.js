@@ -1,4 +1,9 @@
 import { useTimerLabelCharacters } from './home.js';
+import { BatteryEdgeBar } from '../components/BatteryEdgeBar';
+import { CalendarDays, Clipboard as ClipboardList, Images } from '../components/settings-icons';
+import { RecentCapturesStrip } from '../components/RecentCapturesStrip';
+import { CalendarMiniPanel } from '../components/CalendarMiniPanel';
+import { characterTintFilter } from '../characters/tint';
 import { RecentEventsButton, RecentEventsView } from '../events/RecentEventsButton';
 import { AudioMixerView } from '../controls/AudioMixer';
 import { MultiTimerSection } from '../timer/MultiTimerSection';
@@ -6,7 +11,8 @@ import { AnimatedWeatherValue, useWeatherTween } from '../weather/AnimatedWeathe
 import { WEATHER_GAUGE_TWEEN } from '../weather/animation';
 import { webChatProviders } from '../web-ai/providers';
 import { freeLicense } from '../free';
-import { normalizeVoiceCommand, canRunVoiceResult, scoreVoiceSearch, scoreActionKeywords, replaceSpokenNumbers } from '../keyboard/voice-command';
+import { normalizeVoiceCommand, canRunVoiceResult, scoreActionKeywords, replaceSpokenNumbers } from '../keyboard/voice-command';
+import { scoreAppSearch as rj, swapKeyboardLayout as Yk } from '../island/app-search';
 import { qrCommand, brightnessCommand, volumeCommand, keepPlayingMusic } from '../keyboard/quick-commands';
 import { BrightnessControls } from '../controls/BrightnessControls';
 import { SystemLoadPanel } from '../controls/SystemLoad';
@@ -23,6 +29,7 @@ import { HolidayEffects } from '../holidays/HolidayEffects';
 import { calculateIslandGeometry, agentQuestionHeight as dj } from '../island/geometry';
 import { WeatherPlaces } from '../weather/WeatherPlaces';
 import { focusInputAfterActivation } from '../island/input-focus';
+import { useBottomPull } from '../island/bottom-pull';
 import { useWebAiStatus } from '../web-ai/use-status';
 import { statusText } from '../web-ai/status';
 import { SitePermissions } from '../web-ai/SitePermissions';
@@ -5257,16 +5264,15 @@ function sk() {
       (0, jsxRuntime.jsxs)(`div`, {
         className: `flex h-full min-w-0 flex-1 flex-col gap-1.5`,
         children: [
-          (0, jsxRuntime.jsx)(ok, {
+          jsxRuntime.jsx(ok, {
             notes: n,
             mainName: p,
-            onOpen: (e) => _(jc(n, e)),
-            onAdd: (e) =>
-              _(Dc(n, e, p, Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36))),
-            onRename: (e, t) => _(Oc(n, e, t, p)),
-            onRemove: (e) => _(kc(n, e)),
+            onOpen: (id) => _(jc(n, id)),
+            onAdd: (name) => _(Dc(n, name, p, Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36))),
+            onRename: (id, name) => _(Oc(n, id, name, p)),
+            onRemove: (id) => _(kc(n, id)),
           }),
-          (0, jsxRuntime.jsx)(
+          jsxRuntime.jsx(
             ek,
             {
               text: m,
@@ -5290,6 +5296,29 @@ function sk() {
                         : (0, jsxRuntime.jsx)(`span`, {
                             className: `size-1.5 animate-pulse rounded-full bg-ink-3`,
                           }),
+                    }),
+                    (0, jsxRuntime.jsxs)(`button`, {
+                      "data-note-timer": !0,
+                      title: o(
+                        `Запустить таймер по выделенной задаче или строке под курсором (по умолчанию 25 мин)`,
+                        `Start a timer from the selection or current task line (defaults to 25 min)`,
+                      ),
+                      onMouseDown: (ev) => ev.preventDefault(),
+                      onClick: () => {
+                        let raw = ZO(e)
+                          .replace(/^[\s\-*•\[\]xX]+/, ``)
+                          .trim();
+                        if (!raw) raw = o(`Фокус`, `Focus`);
+                        let parsed = Rt(`таймер ${raw}`, 25 * 60 * 1000);
+                        let length = parsed?.length ?? 25 * 60 * 1000;
+                        let label = (parsed?.label || raw).slice(0, 48);
+                        wt.getState().start(length, label);
+                        useIslandStore
+                          .getState()
+                          .pushPeek({ kind: `done`, label: o(`Таймер: ${label}`, `Timer: ${label}`) });
+                      },
+                      className: `press flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-ink-3 hover:bg-tile hover:text-accent-ink`,
+                      children: [(0, jsxRuntime.jsx)(_o, { size: 12 }), o(`Таймер`, `Timer`)],
                     }),
                     (0, jsxRuntime.jsxs)(`button`, {
                       "data-note-remind": !0,
@@ -6743,21 +6772,7 @@ Minimum version required to store current data is: ` +
         })));
     })(),
     1,
-  ),
-  Uk = `\`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:"ZXCVBNM<>?@#$^&`,
-  Wk = `ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,"№;:?`,
-  Gk = new Map(),
-  Kk = new Map();
-for (let e = 0; e < 73; e++) (Gk.set(Uk[e], Wk[e]), Kk.set(Wk[e], Uk[e]));
-var qk = /[а-яё]/i,
-  Jk = /[a-z]/i;
-function Yk(e) {
-  let t = 0,
-    n = 0;
-  for (let r of e) qk.test(r) ? t++ : Jk.test(r) && n++;
-  let r = n >= t ? Gk : Kk;
-  return Array.from(e, (e) => r.get(e) ?? e).join(``);
-}
+  );
 var Xk = (e) => e.toLocaleUpperCase(`ru`),
   Zk = (e) => e.toLocaleLowerCase(`ru`);
 function Qk(e) {
@@ -7945,6 +7960,40 @@ function EA() {
         ],
       });
 }
+function ClipboardAndCaptures() {
+  const captures = useIslandStore(state => state.captureGallery);
+  ReactRuntime.useEffect(() => () => {
+    if (useIslandStore.getState().captureGallery) useIslandStore.setState({captureGallery:false});
+  }, []);
+  const closeAndOpen = (path, reveal) => {
+    return u.openPath(path, reveal, false).then(() => useIslandStore.getState().close());
+  };
+  return jsxRuntime.jsxs('div', {
+    className: 'flex h-full min-h-0 flex-col gap-2',
+    children: [
+      jsxRuntime.jsx('div', {
+        'aria-label': o('Раздел буфера', 'Clipboard section'),
+        role: 'group',
+        className: 'flex w-fit items-center gap-0.5 rounded-full bg-tile p-0.5',
+        children: [[false, ClipboardList, o('История', 'History')], [true, Images, o('Снимки', 'Captures')]].map(([value, icon, label]) =>
+          jsxRuntime.jsxs('button', {
+            type: 'button', 'aria-pressed': value === captures,
+            onClick: () => useIslandStore.setState({captureGallery:value}),
+            className: 'press flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-ink-2 hover:text-ink aria-pressed:bg-white/12 aria-pressed:text-ink',
+            children: [jsxRuntime.jsx(icon, { size: 14, 'aria-hidden': true }), label],
+          }, label)),
+      }),
+      jsxRuntime.jsx('div', {
+        className: 'min-h-0 flex-1',
+        children: captures ? jsxRuntime.jsx(RecentCapturesStrip, {
+          ru: reminderLanguage() === 'ru',
+          onOpen: path => closeAndOpen(path, false),
+          onReveal: path => closeAndOpen(path, true),
+        }) : jsxRuntime.jsx(_t, {}),
+      }),
+    ],
+  });
+}
 var DA = [
   {
     id: `home`,
@@ -7989,6 +8038,11 @@ var DA = [
     icon: (0, jsxRuntime.jsx)(er, { size: 15 }),
   },
   {
+    id: 'calendar',
+    get label() { return o('Календарь', 'Calendar'); },
+    icon: jsxRuntime.jsx(CalendarDays, { size: 15 }),
+  },
+  {
     id: `weather`,
     get label() {
       return o(`Погода`, `Weather`);
@@ -8011,7 +8065,7 @@ function OA({ tab: e }) {
     case `home`:
       return (0, jsxRuntime.jsx)(Zt, {});
     case `clipboard`:
-      return (0, jsxRuntime.jsx)(_t, {});
+      return jsxRuntime.jsx(ClipboardAndCaptures, {});
     case `shelf`:
       return (0, jsxRuntime.jsx)(mk, {});
     case `text`:
@@ -8020,6 +8074,8 @@ function OA({ tab: e }) {
       return (0, jsxRuntime.jsx)(dc, {});
     case `note`:
       return (0, jsxRuntime.jsx)(sk, {});
+    case 'calendar':
+      return jsxRuntime.jsx(CalendarMiniPanel, { ru: reminderLanguage() === 'ru' });
     case `weather`:
       return (0, jsxRuntime.jsx)(EA, {});
     case `controls`:
@@ -8622,25 +8678,6 @@ function KA(e, t) {
     text: `${o.toLocaleString(h(), { maximumFractionDigits: 2, minimumFractionDigits: o < 100 ? 2 : 0 })} ${s}`,
   };
 }
-function qA(e, t) {
-  let n = e.toLowerCase(),
-    r = t.toLowerCase().trim();
-  if (!r) return 0;
-  if (n === r) return 100;
-  if (n.startsWith(r)) return 80 - Math.min(20, n.length - r.length);
-  let i = n.split(/[\s\-_.()]+/).filter(Boolean);
-  return i.some((e) => e.startsWith(r))
-    ? 60
-    : r.length >= 2 &&
-        i
-          .map((e) => e[0])
-          .join(``)
-          .startsWith(r)
-      ? 50
-      : r.length >= 3 && n.includes(r)
-        ? 40
-        : 0;
-}
 var JA = `(?:\\s+(?:компьютер|комп|пк|ноутбук|computer|pc|the computer|the pc))?`,
   YA = RegExp(`^(?:выключи(?:ть)?|выключение|shut ?down|turn off)${JA}\\s+(.+)$`, `i`),
   XA = RegExp(`^(?:перезагрузи(?:ть)?|перезагрузка|перезапусти(?:ть)?|restart|reboot)${JA}\\s+(.+)$`, `i`),
@@ -8664,9 +8701,6 @@ function $A(e, t = new Date()) {
 var ej = (e) => !e.startsWith(`shell:`),
   tj = new Map();
 
-function rj(e, t) {
-  return Math.max(qA(e, t), qA(e, Yk(t)) - 5, scoreVoiceSearch(e, t));
-}
 function ij({ onResize: e }) {
   let [n, r] = (0, ReactRuntime.useState)(``),
     [i, a] = (0, ReactRuntime.useState)(0),
@@ -8682,6 +8716,7 @@ function ij({ onResize: e }) {
     woodsLauncher = useIslandStore((state) => state.launcher),
     woodsVoicePending = (0, ReactRuntime.useRef)(null),
     [woodsAppsReady, setWoodsAppsReady] = (0, ReactRuntime.useState)(false),
+    [woodsPlugins, setWoodsPlugins] = (0, ReactRuntime.useState)([]),
     S = useIslandStore((e) => e.settings),
     C = useIslandStore((e) => e.recording !== null),
     w = useIslandStore((e) => e.settings?.through === !0),
@@ -8709,6 +8744,7 @@ function ij({ onResize: e }) {
       () => (
         u.paletteApps().then(apps => { c(apps); setWoodsAppsReady(true); }).catch(() => setWoodsAppsReady(true)),
         u.paletteRecent().then(d).catch(() => {}),
+        u.pluginsList().then((list) => Array.isArray(list) && setWoodsPlugins(list)).catch(() => {}),
         u
           .rates()
           .then(p)
@@ -8876,6 +8912,12 @@ function ij({ onResize: e }) {
           k: `заметка note блокнот notepad`,
           i: (0, jsxRuntime.jsx)(er, { size: 17 }),
           run: () => ne(`note`),
+        },
+        {
+          t: o(`Календарь`, `Calendar`),
+          k: `календарь событие встреча calendar event schedule ics`,
+          i: jsxRuntime.jsx(CalendarDays, { size: 17 }),
+          run: () => ne('calendar'),
         },
         {
           t: o(`Таймер и напоминания`, `Timer and reminders`),
@@ -9264,6 +9306,28 @@ function ij({ onResize: e }) {
         let n = Math.max(rj(t.t, e), scoreActionKeywords(t.t, t.k, e), ...t.k.split(` `).map((t) => rj(t, e) - 2));
         n > 0 && r.push({ key: `a` + t.t, icon: t.i, title: t.t, sub: `Woods Island`, score: n + 3, voiceKeywords: t.unsafeVoice ? void 0 : `${t.t} ${t.k}`, run: t.run });
       }
+      for (let pl of woodsPlugins) {
+        if (!pl?.enabled || !Array.isArray(pl.commands)) continue;
+        for (let cmd of pl.commands) {
+          let kw = [cmd.title, cmd.keywords || ``, pl.name || ``].join(` `);
+          let sc = Math.max(rj(cmd.title || ``, e), scoreActionKeywords(cmd.title || ``, kw, e));
+          sc > 0 &&
+            r.push({
+              key: `pl:${pl.id}:${cmd.id}`,
+              icon: (0, jsxRuntime.jsx)(Ss, { size: 17 }),
+              title: cmd.title,
+              sub: pl.name || o(`Плагин`, `Plugin`),
+              score: sc + 2,
+              run: () => {
+                O();
+                void u
+                  .pluginsRun(pl.id, cmd.id)
+                  .then((msg) => msg && useIslandStore.getState().pushPeek({ kind: `done`, label: msg }))
+                  .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }));
+              },
+            });
+        }
+      }
       const seenAppPaths = new Set();
       for (let t of s) {
         seenAppPaths.add(t.path.toLowerCase());
@@ -9372,7 +9436,7 @@ function ij({ onResize: e }) {
         }),
         _.slice(0, 7)
       );
-    }, [n, s, l, m, f, g, ae, woodsLauncher, S?.aiModel, S?.searchEngine, S?.searchUrl]);
+    }, [n, s, l, m, f, g, ae, woodsLauncher, woodsPlugins, S?.aiModel, S?.searchEngine, S?.searchUrl]);
   return (
     (0, ReactRuntime.useEffect)(() => a(0), [n]),
     (0, ReactRuntime.useEffect)(() => {
@@ -9611,9 +9675,20 @@ function oj({ peek: e }) {
     ],
   });
 }
+function agentProviderLabel(agent) {
+  return agent === `codex`
+    ? `Codex`
+    : agent === `opencode`
+      ? `opencode`
+      : agent === `hermes`
+        ? `Hermes`
+        : agent === `deepseek`
+          ? `DeepSeek Harness`
+          : `Claude Code`;
+}
 function sj({ peek: e }) {
   let t = e.agent,
-    n = t.agent === `codex` ? `Codex` : t.agent === `opencode` ? `opencode` : `Claude Code`,
+    n = agentProviderLabel(t.agent),
     r = t.state === `waiting`, failed = t.state === `error`;
   return (0, jsxRuntime.jsx)(aj, {
     icon: (0, jsxRuntime.jsx)($, {
@@ -9708,7 +9783,7 @@ function fj({ peek: e }) {
     });
   if (t.kind === `permission`) {
     let e = [`Bash`, `PowerShell`, `shell`, `exec_command`, `local_shell`].includes(t.tool);
-    const provider = t.agent === `codex` ? `Codex` : t.agent === `opencode` ? `opencode` : `Claude Code`;
+    const provider = agentProviderLabel(t.agent);
     return (0, jsxRuntime.jsxs)(`div`, {
       "data-agent-ask": `permission`,
       'aria-busy': busy,
@@ -10559,6 +10634,7 @@ function Mj() {
         (e.tab === 'home' && e.peripheralPanelHeight > 0 && e.settings?.showPeripherals !== false)
       ),
   );
+  const anchor = useIslandStore(state => state.anchorMode);
   (0, ReactRuntime.useEffect)(() => {
     if (e) {
       u.islandTall(!0);
@@ -10566,15 +10642,16 @@ function Mj() {
     }
     let t = 0,
       n = () => {
-        let e = document.querySelector(`[data-island]`)?.getBoundingClientRect();
-        if (!e || e.bottom <= jj) {
+        const rect = document.querySelector('[data-island]')?.getBoundingClientRect();
+        const bottom = anchor === 'bottom' || anchor === 'taskbar';
+        if (!rect || (bottom ? rect.height : rect.bottom) <= jj) {
           ((t = 0), u.islandTall(!1));
           return;
         }
         t = requestAnimationFrame(n);
       };
     return (n(), () => cancelAnimationFrame(t));
-  }, [e]);
+  }, [e, anchor]);
 }
 function readLayoutViewportHeight() {
   const height = Number(document.documentElement.dataset.layoutViewportHeight);
@@ -10623,7 +10700,9 @@ function useIslandGeometry(e) {
     s = useIslandStore(
       (e) =>
         e.tall ||
+        (e.tab === 'clipboard' && e.captureGallery) ||
         e.tab === `note` ||
+        e.tab === 'calendar' ||
         (e.license.pro && (e.tab === `chat` || (e.tab === `weather` && e.settings?.moduleWeather !== !1))),
     ),
     c = useIslandStore(
@@ -10753,19 +10832,20 @@ function useRuntimeEvents() {
       isLive: () => e.getState().mediaLive,
       setLive: mediaLive => e.setState({ mediaLive }),
     });
+    const mediaSubscriptions = [
+      T(`media:update`, payload => mediaEvents.update(payload ? Le(payload) : null)),
+      T(`media:cover`, mediaEvents.cover),
+    ];
     (u.webAiPopped().then(
       (t) => !disposed && e.setState({ webAiPopped: t }),
       () => void 0,
     ),
-      u.bootstrap().then((t) => {
+      Promise.allSettled(mediaSubscriptions).then(() => u.bootstrap()).then((t) => {
         if (disposed) return;
         (e.setState({
           settings: t.settings,
           shelf: shelfObserved ? e.getState().shelf : t.shelf,
           launcher: launcherObserved?e.getState().launcher:t.launcher,
-          media: t.media,
-          mediaLive: t.media?.playing ?? !1,
-          cover: t.cover,
           audio: t.audio,
           downloads: t.downloads ?? [],
           privacy: t.privacy,
@@ -10781,12 +10861,20 @@ function useRuntimeEvents() {
           !t.news.told &&
             t.news.from !== t.news.version &&
             (e.getState().pushPeek({ kind: `news`, version: t.version }), u.newsTold()),
-          mediaEvents.seed(t.media, t.cover));
+          mediaEvents.seed(t.media ? Le(t.media) : null, t.cover));
         if(t.settings?.showVpn!==false)void u.vpnRefresh().catch(()=>{});
       }),
       u
         .agentsNow()
         .then((t) => !disposed && e.setState({ agents: t }))
+        .catch(() => {}),
+      u
+        .callStatus()
+        .then((t) => !disposed && e.setState({ activeCall: t }))
+        .catch(() => {}),
+      u
+        .resolvedPositionMode()
+        .then((t) => !disposed && e.setState({ anchorMode: t || `top` }))
         .catch(() => {}));
     let l = (e) => c()?.[e] !== !1,
       d = [
@@ -10809,8 +10897,7 @@ function useRuntimeEvents() {
           (window.dispatchEvent(new Event(ln)),
             !t.own && !t.again && e.getState().pushPeek({ kind: `copied`, clip: t.clip }));
         }),
-        T(`media:update`, payload => mediaEvents.update(payload ? Le(payload) : null)),
-        T(`media:cover`, mediaEvents.cover),
+        ...mediaSubscriptions,
         T(`media:level`, (t) => e.setState({ level: t })),
         T(`media:bands`, (t) => e.setState({ bands: t, bandsAt: performance.now() })),
         T(`mascot:look`, (t) => e.setState({ look: t })),
@@ -10899,6 +10986,18 @@ function useRuntimeEvents() {
           c()?.agentsAsk !== !1 && e.getState().pushPeek({ kind: `agentAsk`, ask: t });
         }),
         T(`agents:ask-done`, (t) => e.getState().dropAsk(t)),
+        T(`call:update`, (t) => e.setState({ activeCall: t })),
+        T(`island:anchor`, (t) => e.setState({ anchorMode: t || `top` })),
+        T(`calendar:upcoming`, (t) => {
+          if (!t?.title) return;
+          let at = t.startMs
+            ? new Date(t.startMs).toLocaleTimeString([], { hour: `2-digit`, minute: `2-digit` })
+            : ``;
+          e.getState().pushPeek({
+            kind: `done`,
+            label: at ? `${t.title} · ${at}` : t.title,
+          });
+        }),
         T(`vpn:choose`, () => {
           if (c()?.moduleControls === !1) {
             e.getState().pushPeek({
@@ -11033,6 +11132,7 @@ function useRuntimeEvents() {
 function Kj() {
   let e = useIslandStore((e) => e.settings?.theme),
     t = useIslandStore((e) => e.settings?.islandColor),
+    charTint = useIslandStore((e) => e.settings?.characterTint),
     [n, r] = (0, ReactRuntime.useState)(
       () => St(e, t, window.matchMedia(`(prefers-color-scheme: light)`).matches).theme,
     );
@@ -11043,6 +11143,7 @@ function Kj() {
           let i = St(e, t, n.matches),
             a = document.documentElement;
           ((a.dataset.theme = i.theme),
+            a.style.setProperty(`--woods-char-filter`, characterTintFilter(charTint)),
             i.color
               ? (a.style.setProperty(`--color-island`, i.color),
                 i.theme === `light`
@@ -11052,7 +11153,7 @@ function Kj() {
             r(i.theme));
         };
       return (i(), n.addEventListener(`change`, i), () => n.removeEventListener(`change`, i));
-    }, [e, t]),
+    }, [e, t, charTint]),
     n
   );
 }
@@ -11068,6 +11169,12 @@ function IslandHolidayEffects({ width, height, capsule, visible, mode }) {
 function readHolidayMusicLevel(){return useIslandStore.getState().level??0;}
 function IslandApp() {
   useRuntimeEvents();
+  const anchorMode = useIslandStore(state => state.anchorMode || 'top');
+  const garlandSetting = useIslandStore(state => state.settings?.garland);
+  const snowCapSetting = useIslandStore(state => state.settings?.snowCap);
+  const mirrorEnabled = useIslandStore(state => state.settings?.allMonitors === true);
+  const mirrorTrack = useIslandStore(state => state.settings?.allMonitors === true && !state.expanded ? state.media?.title : undefined);
+  const mirrorArtwork = useIslandStore(state => state.settings?.allMonitors === true && !state.expanded ? state.cover : undefined);
   let e = Kj(),
     [t, n] = (0, ReactRuntime.useState)({ rows: 0, answer: !1 }),
     i = (0, ReactRuntime.useCallback)((e, t) => n({ rows: e, answer: t }), []),
@@ -11094,7 +11201,7 @@ function IslandApp() {
     ee = useIslandStore((e) =>
       r({
         autoHide: S({
-          autoHide: e.settings?.autoHide === !0 && e.settings?.notchBar !== !0,
+          autoHide: e.settings?.autoHide === !0 && (e.settings?.notchBar !== !0 || anchorMode !== 'top'),
           showOnDesktop: e.settings?.showOnDesktop === !0 || e.settings?.hideOnlyUnder === !0,
           desktop: e.desktop,
           shy: e.shy,
@@ -11110,8 +11217,8 @@ function IslandApp() {
     [monitorMove, setMonitorMove] = (0, ReactRuntime.useState)(null),
     veNotch = useIslandStore((e) => e.settings?.notchBar === !0);
   ((0, ReactRuntime.useEffect)(() => {
-    veNotch && (a === `idle` || a === `liveMedia`) && u.notchPill(c);
-  }, [veNotch, a, c]),
+    veNotch && anchorMode === 'top' && (a === `idle` || a === `liveMedia`) && u.notchPill(c);
+  }, [veNotch, anchorMode, a, c]),
     (0, ReactRuntime.useEffect)(() => {
       let timer = 0;
       const unsub = subscribeEvent(`island:monitor-move`, (payload) => {
@@ -11165,8 +11272,8 @@ function IslandApp() {
           label: se
             ? o(`Клики проходят сквозь остров · вернуть: ${se}`, `Clicks go through the island · back: ${se}`)
             : o(
-                `Клики проходят сквозь остров · вернуть: Alt+Space, «сквозной»`,
-                `Clicks go through the island · back: Alt+Space, “through”`,
+                `Клики проходят сквозь остров · вернуть: Alt+Space`,
+                `Clicks go through the island · back: Alt+Space`,
               ),
         }),
       (ce.current = oe));
@@ -11211,7 +11318,6 @@ function IslandApp() {
       let e = 0,
         t = "",
         lastSentAt = 0,
-        settledSent = false,
         reportSequence = 0,
         disposed = false,
         activeUntil = performance.now() + 700;
@@ -11228,8 +11334,10 @@ function IslandApp() {
             const root = document.documentElement;
             const previous = Number(root.dataset.layoutViewportHeight);
             root.dataset.layoutViewportHeight = String(height);
+            if (previous !== height) root.style.setProperty('--wi-layout-height', `${height}px`);
             root.dataset.canvasOverscanWidth = String(result.canvasOverscanWidth ?? 0);
             root.dataset.canvasOverscanBottom = String(result.canvasOverscanBottom ?? 0);
+            root.style.setProperty('--wi-layout-overscan-bottom', `${result.canvasOverscanBottom ?? 0}px`);
             if (previous !== height) window.dispatchEvent(new Event('woods:layout-viewport'));
           }
         }).catch(() => {});
@@ -11244,7 +11352,10 @@ function IslandApp() {
           const targetW = Math.max(w, s);
           const targetH = Math.max(h, c);
           if (targetW > w) { x -= (targetW - w) / 2; w = targetW; }
-          if (targetH > h) { h = targetH; }
+          if (targetH > h) {
+            if (anchorMode === 'bottom' || anchorMode === 'taskbar') y -= targetH - h;
+            h = targetH;
+          }
         }
         return [Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h), k, te, re,
           inset('attachmentRight'), Math.max(inset('attachmentBottom'), snowBottom, spectrumBottom)];
@@ -11259,7 +11370,6 @@ function IslandApp() {
           const isSettled = nowMs >= activeUntil;
           if (isSettled) {
             sendRect(r, measureArgs(islandEl, r, false), true);
-            settledSent = true;
             return;
           }
           // Pre-expand region immediately on first frame; throttle mid-spring hit-rect updates to avoid IPC/DWM stalls.
@@ -11273,7 +11383,6 @@ function IslandApp() {
       };
       const wake = (ms = 650) => {
         if (disposed) return;
-        settledSent = false;
         activeUntil = Math.max(activeUntil, performance.now() + ms);
         if (!e) e = requestAnimationFrame(n);
       };
@@ -11293,6 +11402,8 @@ function IslandApp() {
       }
       const onResize = () => wake(650);
       window.addEventListener('resize', onResize);
+      const onPull = () => wake(235);
+      window.addEventListener('woods-pull-rect', onPull);
       const unlistenDpiRect = subscribeEvent('island:dpi-changed', () => {
         t = "";
         wake(700);
@@ -11303,9 +11414,10 @@ function IslandApp() {
         ro?.disconnect();
         mo?.disconnect();
         window.removeEventListener('resize', onResize);
+        window.removeEventListener('woods-pull-rect', onPull);
         void unlistenDpiRect.then((fn) => fn());
       };
-    }, [s, c, D, k, te, re, spectrumBottom]));
+    }, [s, c, D, k, te, re, spectrumBottom, anchorMode, garlandSetting, snowCapSetting, mirrorEnabled, mirrorTrack, mirrorArtwork]));
   let A = useIslandStore(qj),
     me = useIslandStore((e) => e.settings?.lyrics === !0 && e.settings.lyricsInPlayer !== !1),
     he = a === `liveMedia` && A === `player` && me ? y : null,
@@ -11362,21 +11474,54 @@ function IslandApp() {
     ye = useIslandStore(
       (e) => e.peek?.kind === `timer` || e.peek?.kind === `reminder` || e.peek?.kind === `agentAsk`,
     ),
-    be =
-      useIslandStore((e) => e.settings?.showVolume !== !1) && (ve || d?.kind === `volume`)
-        ? (e) => void u.volumeStep(e.deltaY < 0 ? 0.02 : -0.02)
-        : void 0;
+    bottomAnchored = anchorMode === `bottom` || anchorMode === `taskbar`,
+    batteryBarEnabled = useIslandStore((e) => e.settings?.batteryBar === !0),
+    batteryBarHeight = useIslandStore((e) => e.settings?.batteryBarHeight ?? 2),
+    islandBattery = useIslandStore((e) => e.battery),
+    touchpadGestures = useIslandStore((e) => e.settings?.touchpadGestures !== !1),
+    agentAuraOn = useIslandStore(
+      (e) => e.settings?.agentAura !== !1 && Array.isArray(e.agents) && e.agents.length > 0,
+    ),
+    swipeCooldownRef = (0, ReactRuntime.useRef)(0),
+    showVolumeScroll = useIslandStore((e) => e.settings?.showVolume !== !1),
+    be = (ev) => {
+      if (
+        a === `peek` &&
+        touchpadGestures &&
+        Math.abs(ev.deltaX) > Math.abs(ev.deltaY) &&
+        Math.abs(ev.deltaX) > 22
+      ) {
+        let now = performance.now();
+        if (now - swipeCooldownRef.current > 280) {
+          swipeCooldownRef.current = now;
+          useIslandStore.getState().nextPeek();
+        }
+        return;
+      }
+      if (showVolumeScroll && (ve || d?.kind === `volume`) && Math.abs(ev.deltaY) > 0) {
+        void u.volumeStep(ev.deltaY < 0 ? 0.02 : -0.02);
+      }
+    },
+    baseShadow = tn(e, !g && (k || a === `peek`)),
+    auraShadow = agentAuraOn
+      ? `${baseShadow ? `${baseShadow}, ` : ``}0 0 0 1px rgba(142, 162, 255, 0.42), 0 0 18px rgba(142, 162, 255, 0.26)`
+      : baseShadow,
+    tuckOffset = (bottomAnchored ? 1 : -1) * (c + D + 18);
+  const pullShell = useBottomPull(bottomAnchored && g && !te && !monitorMove && (a === 'idle' || a === 'liveMedia'));
   return (0, jsxRuntime.jsx)(`div`, {
-    className: `flex h-full justify-center`,
-    style: { paddingTop: D },
+    className: `flex h-full justify-center ${bottomAnchored ? `items-end` : `items-start`}`,
+    "data-island-layout": bottomAnchored ? "bottom" : "top",
+    style: bottomAnchored ? { paddingBottom: Math.max(D, 18) } : { "--wi-island-top-padding": D + "px" },
     children: (0, jsxRuntime.jsx)(Et.div, {
+      ref: pullShell,
       "data-island-shell": !0,
       "data-alert-glow": ye || void 0,
+      "data-agent-aura": agentAuraOn || void 0,
       initial: !1,
       animate:
         monitorMove?.phase === `leave`
-          ? { y: -(c + D + 26), x: monitorMove.dir * 24, scale: 0.9, opacity: 0 }
-          : { y: te ? -(c + D + 18) : 0, x: 0, scale: 1, opacity: ae },
+          ? { y: (bottomAnchored ? 1 : -1) * (c + D + 26), x: monitorMove.dir * 24, scale: 0.9, opacity: 0 }
+          : { y: te ? tuckOffset : 0, x: 0, scale: 1, opacity: ae },
       transition:
         monitorMove?.phase === `leave`
           ? { duration: 0.14, ease: [0.4, 0, 1, 1] }
@@ -11390,25 +11535,38 @@ function IslandApp() {
         style: { width: pe },
         animate: {
           height: c,
-          borderBottomLeftRadius: le,
-          borderBottomRightRadius: le,
-          borderTopLeftRadius: p ? le : 0,
-          borderTopRightRadius: p ? le : 0,
-          boxShadow: tn(e, !g && (k || a === `peek`)),
+          borderBottomLeftRadius: bottomAnchored && !p ? 0 : le,
+          borderBottomRightRadius: bottomAnchored && !p ? 0 : le,
+          borderTopLeftRadius: bottomAnchored || p ? le : 0,
+          borderTopRightRadius: bottomAnchored || p ? le : 0,
+          boxShadow: auraShadow,
         },
         transition: de,
         onUpdate: g ? () => Oe.postRender(Zn) : void 0,
         onClick: ve && !re ? () => f(`click`) : void 0,
+        onContextMenu:
+          ve && !re
+            ? (ev) => {
+                ev.preventDefault();
+                void u.throughToggle();
+              }
+            : void 0,
         onWheel: be,
         children: [
           g &&
             (0, jsxRuntime.jsx)(ar, {
               mood: E,
               accent: y,
-              ears: !p,
-              round: p,
+              ears: !p && !bottomAnchored,
+              round: p || bottomAnchored,
               rain: T && a === `idle` && !te,
               tint: he,
+            }),
+          batteryBarEnabled &&
+            (0, jsxRuntime.jsx)(BatteryEdgeBar, {
+              enabled: !0,
+              height: batteryBarHeight,
+              battery: islandBattery,
             }),
           jsxRuntime.jsx(IslandHolidayEffects, { width: s, height: c, capsule: p, visible: !tuckedSettled, mode: a }),
           m.kind === `attach` &&
@@ -11418,7 +11576,7 @@ function IslandApp() {
               look: x,
               face: O(a) && (a !== `liveMedia` || A === `normal`),
             }),
-          !p &&
+          !p && !bottomAnchored &&
             !g &&
             (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
               children: [
@@ -11432,7 +11590,7 @@ function IslandApp() {
             style: { borderRadius: `inherit` },
             children: (0, jsxRuntime.jsx)(`div`, {
               "data-liquid-squash": !0,
-              className: `absolute inset-0 origin-top`,
+              className: `absolute inset-0 ${bottomAnchored ? 'origin-bottom' : 'origin-top'}`,
               children: (0, jsxRuntime.jsx)(Wt, {
                 initial: !1,
                 children:
@@ -11440,8 +11598,8 @@ function IslandApp() {
                   (0, jsxRuntime.jsx)(
                     Et.div,
                     {
-                      className: `absolute top-0 left-1/2`,
-                      style: { width: s, height: c, x: `-50%`, willChange: `transform, opacity` },
+                      className: `absolute left-1/2`,
+                      style: { width: s, height: c, x: `-50%`, ...(bottomAnchored ? { bottom: 0 } : { top: 0 }), willChange: `transform, opacity` },
                       variants: Uj,
                       initial: `initial`,
                       animate: `animate`,

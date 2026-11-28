@@ -17,16 +17,26 @@ export interface CursorDependencies {
 }
 export function createCursorTracker(dependencies: CursorDependencies) {
   let point: CursorPoint | null = null;
+  const listeners = new Set<() => void>();
+  const update = (next: CursorPoint | null) => {
+    if (next?.x === point?.x && next?.y === point?.y) return;
+    point = next;
+    listeners.forEach(listener => listener());
+  };
   let lastMouseMove = 0;
   const removeMouseListener = dependencies.onMouseMove(next => {
-    point = { x: next.x, y: next.y };
+    update({ x: next.x, y: next.y });
     lastMouseMove = dependencies.now();
   });
   return {
     get: () => point,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     setNative(next: NativeCursor | null) {
       if (dependencies.now() - lastMouseMove < NATIVE_CURSOR_GRACE_MS) return;
-      point = next ? { x: dependencies.viewportWidth() / 2 + next[0], y: next[1] } : null;
+      update(next ? { x: dependencies.viewportWidth() / 2 + next[0], y: next[1] } : null);
     },
     dispose: removeMouseListener,
   };
@@ -44,3 +54,4 @@ const sharedCursor = createCursorTracker({
 });
 export const getCursor = sharedCursor.get;
 export const setNativeCursor = sharedCursor.setNative;
+export const subscribeCursor = sharedCursor.subscribe;

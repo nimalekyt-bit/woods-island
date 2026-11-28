@@ -1,7 +1,7 @@
 // Metadata is maintained here; the recovered drawing implementations are injected.
 import type { Drawing, DrawnCharacter } from './types';
 import type { BitmapDefinition } from './bitmap';
-import { seasonalDefinitions } from './seasonal';
+import { seasonalDefinitions, foxDefinition } from './seasonal';
 export type CharacterKind = "liquid" | "none" | "attach" | "slot";
 export type CharacterGroup = "island" | "characters" | "creatures" | "things" | "codex" | "holiday";
 export type CharacterBox = [number, number, number, number];
@@ -189,6 +189,7 @@ export function createCharacterCatalog({
       desc: `Живая текстовая рожица (・ω・).`,
     },
     ...seasonalDefinitions,
+    foxDefinition,
     ...creatures.filter((e) => !e.outside).map(describeCharacter(`creatures`)),
     ...things.map(describeCharacter(`things`)),
     ...additions,

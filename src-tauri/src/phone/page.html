@@ -8,9 +8,16 @@
     />
     <meta name="color-scheme" content="only light" />
     <meta name="theme-color" content="#8ea2ff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Woods Island" />
     <meta name="robots" content="noindex" />
     <meta name="referrer" content="no-referrer" />
     <title>Woods Island · Phone</title>
+    <link rel="manifest" href="/phone/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/phone/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/phone/icon-180.png" />
     <link rel="stylesheet" href="/phone/style.css" />
     <script src="/phone/app.js" defer></script>
   </head>
@@ -52,6 +59,14 @@
             </div>
             <button id="disconnect-retry" class="disconnect-retry" hidden data-i18n="retryConnection"></button>
           </section>
+
+          <form id="pair-link-form" class="pair-link-form" hidden>
+            <label for="pair-link" data-i18n="pairLink"></label>
+            <div>
+              <input id="pair-link" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+              <button type="submit" data-i18n="pairSubmit"></button>
+            </div>
+          </form>
 
           <nav class="mode-tabs" role="tablist" aria-label="Mode">
             <button id="tab-files" class="mode-tab" role="tab" aria-selected="true" data-mode="files">

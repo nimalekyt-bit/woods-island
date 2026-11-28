@@ -114,11 +114,86 @@ fn collect(dir: &Path, depth: usize, max: usize, out: &mut Vec<Value>, query: Op
 fn desktop_apps() -> Vec<Value> {
     let mut out = Vec::new();
     for base in [std::env::var_os("APPDATA").map(PathBuf::from), std::env::var_os("PROGRAMDATA").map(PathBuf::from)].into_iter().flatten() {
-        collect(&base.join("Microsoft/Windows/Start Menu/Programs"), 6, 2000, &mut out, None, true);
+        let programs = ["Microsoft", "Windows", "Start Menu", "Programs"].iter()
+            .fold(base, |directory, folder| directory.join(folder));
+        collect(&programs, 6, 2000, &mut out, None, true);
+    }
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    for folder in [FOLDERID_Desktop, FOLDERID_PublicDesktop] {
+        // Windows resolves redirected desktops, including OneDrive.
+        let directory = unsafe {
+            let Ok(path) = SHGetKnownFolderPath(&folder, KF_FLAG_DEFAULT, None) else { continue; };
+            let directory = path.to_string().map(PathBuf::from);
+            windows::Win32::System::Com::CoTaskMemFree(Some(path.0.cast()));
+            directory
+        };
+        if let Ok(directory) = directory {
+            collect(&directory, 1, 2000, &mut out, None, true);
+        }
     }
     out.sort_by(|a,b| a["name"].as_str().unwrap_or_default().cmp(b["name"].as_str().unwrap_or_default()));
     out.dedup_by(|a,b| a["path"] == b["path"]);
     out
+}
+
+/// Read a shortcut's launch target without resolving it over the network or
+/// invoking the target. Arguments and working directory distinguish shortcuts
+/// for different profiles of the same program.
+fn shortcut_identity(path: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+    if !Path::new(path).extension().is_some_and(|value| value.eq_ignore_ascii_case("lnk")) {
+        return None;
+    }
+    let path: Vec<_> = path.replace('/', "\\").encode_utf16().chain(Some(0)).collect();
+    let read = |buffer: &[u16]| String::from_utf16_lossy(&buffer[..buffer.iter().position(|value| *value == 0).unwrap_or(buffer.len())]);
+    let _apartment = crate::audio::ComApartment::new().ok()?;
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(PCWSTR(path.as_ptr()), STGM_READ).ok()?;
+        let mut buffer = vec![0u16; 32768];
+        link.GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
+        let target = read(&buffer).replace('/', "\\").to_lowercase();
+        if target.is_empty() { return None; }
+        buffer.fill(0);
+        link.GetArguments(&mut buffer).ok()?;
+        let args = read(&buffer);
+        buffer.fill(0);
+        link.GetWorkingDirectory(&mut buffer).ok()?;
+        let working = read(&buffer).replace('/', "\\").to_lowercase();
+        let default = Path::new(&target).parent().map(|parent| parent.to_string_lossy());
+        let directory = if default.as_deref() == Some(&working) { "" } else { &working };
+        Some(json!([target, args.trim(), directory]).to_string())
+    }
+}
+
+pub fn launcher_identity(path: &str) -> String {
+    shortcut_identity(path).unwrap_or_else(|| {
+        let normalized = path.replace('/', "\\").to_lowercase();
+        if Path::new(path).extension().is_some_and(|value| value.eq_ignore_ascii_case("exe")) {
+            json!([normalized, "", ""]).to_string()
+        } else { normalized }
+    })
+}
+
+fn deduplicate_catalog(items: &mut Vec<Value>) {
+    use std::collections::HashSet;
+    let mut counts = HashMap::new();
+    for item in items.iter() {
+        if let Some(name) = item["name"].as_str() {
+            *counts.entry(name.trim().to_lowercase()).or_insert(0usize) += 1;
+        }
+    }
+    let mut seen = HashSet::new();
+    items.retain_mut(|item| {
+        let Some(name) = item["name"].as_str().map(|name| name.trim().to_lowercase()) else { return true; };
+        if counts.get(&name).copied().unwrap_or(0) < 2 { return true; }
+        let Some(path) = item["path"].as_str() else { return true; };
+        let identity = launcher_identity(path);
+        item["launchKey"] = json!(identity);
+        seen.insert((name, identity))
+    });
 }
 
 fn valid_aumid(aumid: &str) -> bool {
@@ -162,6 +237,7 @@ pub fn apps() -> Vec<Value> {
     items.extend(store_apps());
     items.sort_by(|a,b|a["name"].as_str().unwrap_or_default().to_lowercase().cmp(&b["name"].as_str().unwrap_or_default().to_lowercase()));
     items.dedup_by(|a,b|a["path"] == b["path"]);
+    deduplicate_catalog(&mut items);
     *cache = Some((Instant::now(), items.clone()));
     items
 }
@@ -172,7 +248,9 @@ pub fn app_item(path: &str) -> Result<Value, String> {
     }
     let local = Path::new(path);
     if !local.exists() { return Err(format!("File does not exist: {path}")); }
-    Ok(item(local))
+    let mut value = item(local);
+    value["launchKey"] = json!(launcher_identity(path));
+    Ok(value)
 }
 
 fn launch_store(aumid: &str) -> Result<(), String> {
@@ -230,6 +308,13 @@ fn shell_icon(path: &str) -> Option<String> {
 /// Resolve native executable, shortcut and packaged-app icons only when requested.
 pub fn icon(path: &str) -> Option<String> {
     if path.is_empty() || path.len() > 32768 || path.contains('\0') { return None; }
+    // SHCreateItemFromParsingName needs Windows separators for filesystem paths.
+    // Existing launcher entries may have been saved with mixed separators.
+    let normalized;
+    let path = if Path::new(path).is_absolute() && path.contains('/') {
+        normalized = path.replace('/', "\\");
+        normalized.as_str()
+    } else { path };
     {
         let cache = ICON_CACHE.lock().unwrap_or_else(|e|e.into_inner());
         if let Some((at, result)) = cache.as_ref().and_then(|entries|entries.get(path)) {
@@ -263,20 +348,29 @@ pub fn search_files(query: &str, folders: &[String]) -> Vec<Value> {
 }
 
 pub fn pick_files() -> Result<Vec<String>, String> {
-    use windows::Win32::{System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED}, UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, SIGDN_FILESYSPATH}};
+    pick_files_for(windows::Win32::Foundation::HWND::default(), false)
+}
+
+pub fn pick_files_for(owner: windows::Win32::Foundation::HWND, preserve_shortcuts: bool) -> Result<Vec<String>, String> {
+    use windows::Win32::{Foundation::ERROR_CANCELLED, System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER}, UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_NODEREFERENCELINKS, SIGDN_FILESYSPATH}};
+    let _apartment = crate::audio::ComApartment::sta()?;
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
-        let opts = dialog.GetOptions().map_err(|e| e.to_string())?;
-        dialog.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST).map_err(|e| e.to_string())?;
-        if dialog.Show(None).is_err() { return Ok(vec![]); }
+        let mut opts = dialog.GetOptions().map_err(|e| e.to_string())? | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST;
+        if preserve_shortcuts { opts |= FOS_NODEREFERENCELINKS; }
+        dialog.SetOptions(opts).map_err(|e| e.to_string())?;
+        if let Err(error) = dialog.Show(owner) {
+            if error.code() == ERROR_CANCELLED.to_hresult() { return Ok(vec![]); }
+            return Err(error.to_string());
+        }
         let results = dialog.GetResults().map_err(|e| e.to_string())?;
         let mut files = Vec::new();
         for i in 0..results.GetCount().map_err(|e| e.to_string())? {
             if let Ok(item) = results.GetItemAt(i) {
                 if let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) {
-                    files.push(name.to_string().map_err(|e| e.to_string())?);
+                    let path = name.to_string();
                     windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as _));
+                    files.push(path.map_err(|e| e.to_string())?);
                 }
             }
         }

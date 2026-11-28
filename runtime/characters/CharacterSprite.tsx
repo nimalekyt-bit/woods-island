@@ -4,11 +4,16 @@ import type { CharacterMood } from './types';
 import { PixelCharacter } from './PixelCharacter';
 import { BitmapSprite } from './BitmapSprite';
 import { createCharacterPose, genericMotion, GENERIC_BOUNCE_LIMIT } from './pose';
+import './character-appearance.css';
 import { subscribeAnimationFrames, refreshCharacterScheduler, animationInterval, onCharacterMotionChange, isCharacterMotionReduced } from './scheduler';
 import { createSvg, createThinkingDots, createSleepSymbol, createAttentionBadge,
   drawThinkingDots, drawSleepSymbol, drawAttentionBadge } from './drawings/helpers';
 
 const FALLBACK_BOX: CharacterBox = [-40, -45, 80, 85];
+const TIGHT_BOX: Record<string, CharacterBox> = {
+  fox: [-28, -37, 68, 69],
+  pumpkin: [-28, -38, 56, 70],
+};
 export interface CharacterSpriteProps {
   definition: CharacterDefinition; mood?: CharacterMood; width: number; height: number;
   look?: number; accent?: string | null; level?: number; still?: boolean; className?: string;
@@ -18,9 +23,14 @@ export function CharacterSprite({ definition, mood = 'idle', width, height, look
   const reducedMotion = React.useSyncExternalStore(onCharacterMotionChange, isCharacterMotionReduced);
   still = still || reducedMotion;
   const svg = React.useRef<SVGSVGElement>(null);
-  const latest = React.useRef({ mood, look, accent, still });
-  latest.current = { mood, look, accent, still };
-  const box = definition.box ?? FALLBACK_BOX;
+  // Ink art starts bright and is inverted in the light theme. Keep album accents
+  // legible on the island even when the artwork is almost black.
+  const inkAccent = accent && !definition.colorArt ? `color-mix(in srgb, ${accent} 38%, #f1efe8)` : accent;
+  const latest = React.useRef({ mood, look, accent: inkAccent, still });
+  latest.current = { mood, look, accent: inkAccent, still };
+  const compact = height <= 42;
+  const box = (compact ? TIGHT_BOX[definition.id] : undefined) ?? definition.box ?? FALLBACK_BOX;
+  const redraw = React.useRef<(time: number) => void>();
   React.useEffect(() => {
     const element = svg.current;
     if (!element || definition.kind !== 'slot' || !definition.puppet) return;
@@ -39,7 +49,7 @@ export function CharacterSprite({ definition, mood = 'idle', width, height, look
       popGroup.setAttribute('transform', `translate(0,30) scale(${sx.toFixed(3)},${sy.toFixed(3)}) translate(0,-30)`);
       if (definition.generic && decoration) {
         const motion = genericMotion(pose.s, time, elapsed);
-        const y = Math.max(-GENERIC_BOUNCE_LIMIT, motion.y - pose.poke * 5);
+        const y = Math.max(compact && TIGHT_BOX[definition.id] ? -5 : -GENERIC_BOUNCE_LIMIT, motion.y - pose.poke * 5);
         motionGroup.setAttribute('transform', `translate(0,${(y + 22 * (1 - motion.sy)).toFixed(2)}) rotate(${motion.rot.toFixed(2)}) scale(${motion.sx.toFixed(3)},${motion.sy.toFixed(3)})`);
         drawThinkingDots(decoration.dots, pose.s === 'think', -7, top + 6, time);
         drawSleepSymbol(decoration.sleep, pose.s === 'sleep', right - 18, top + 31, time);
@@ -48,24 +58,25 @@ export function CharacterSprite({ definition, mood = 'idle', width, height, look
       try { frame.draw(pose, time, elapsed, dt); } catch { /* Preserve isolated drawing failures. */ }
     };
     draw(performance.now());
-    const stop = subscribeAnimationFrames(draw, () => animationInterval(latest.current.mood, latest.current.still));
-    return () => { stop(); element.replaceChildren(); };
-  }, [definition, box]);
-  React.useEffect(() => { refreshCharacterScheduler(); }, [mood, still]);
+    redraw.current = draw;
+    const stop = subscribeAnimationFrames(draw, () => latest.current.still ? Infinity : animationInterval(latest.current.mood));
+    return () => { redraw.current = undefined; stop(); element.replaceChildren(); };
+  }, [definition, box, compact]);
+  React.useEffect(() => { redraw.current?.(performance.now()); refreshCharacterScheduler(); }, [mood, still, inkAccent]);
 
   if (definition.bitmap) return <BitmapSprite definition={definition} mood={mood} width={width} height={height} look={look} accent={accent} level={level} still={still} className={className}/>;
 
   if (definition.id === 'pixel') {
     const px = Math.max(1, Math.min(6, Math.floor(height * 0.86 / 8), Math.floor(width * 0.92 / 11)));
-    return <div data-character="pixel" data-character-mood={mood} className={`grid shrink-0 place-items-center ${className}`} style={{ width, height }}>
-      <PixelCharacter mood={mood} px={px} color={mood === 'music' ? accent : undefined} level={level} look={look} still={still}/>
+    return <div data-character-art data-character="pixel" data-character-mood={mood} className={`grid shrink-0 place-items-center ${className}`} style={{ width, height }}>
+      <PixelCharacter mood={mood} px={px} color={mood === 'music' ? inkAccent : undefined} level={level} look={look} still={still}/>
     </div>;
   }
   if (definition.kind !== 'slot') return null;
   const scale = Math.min(height / box[3], width / box[2]) * 0.94;
   const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
   const viewBox = [cx - width / 2 / scale, cy - height / 2 / scale, width / scale, height / scale];
-  return <svg ref={svg} data-ink-art={definition.colorArt ? undefined : true} data-color-art={definition.colorArt || undefined} data-character={definition.id} data-character-mood={mood} width={width} height={height}
+  return <svg ref={svg} data-character-art data-ink-art={definition.colorArt ? undefined : true} data-color-art={definition.colorArt || undefined} data-character={definition.id} data-character-mood={mood} width={width} height={height}
     viewBox={viewBox.map(value => value.toFixed(2)).join(' ')} className={`shrink-0 ${className}`} aria-hidden/>;
 }
 let instanceSeed = 0;

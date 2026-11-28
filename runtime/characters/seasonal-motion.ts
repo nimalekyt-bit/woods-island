@@ -1,5 +1,5 @@
 import type { CharacterPose, DrawingMood } from './types';
-export const SEASONAL_IDS = ['snowman', 'frost', 'bullfinch', 'ginger', 'deer'] as const;
+export const SEASONAL_IDS = ['snowman', 'frost', 'bullfinch', 'ginger', 'deer', 'pumpkin'] as const;
 export type SeasonalId = typeof SEASONAL_IDS[number];
 export const seasonalBeat = (time: number) => Math.max(0, Math.sin((time % 545) / 545 * Math.PI)) ** 2;
 export function seasonalArm(mood: DrawingMood, time: number, elapsed: number, side: number) {

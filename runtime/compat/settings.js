@@ -17,7 +17,15 @@ import { AiProxySettings } from '../components/AiProxySettings';
 import { SitePermissions } from '../web-ai/SitePermissions';
 import { shortcutBindings } from '../keyboard/shortcuts';
 import { PetLibrarySettings } from '../components/PetLibrarySettings';
+import {
+  CharacterTintPicker,
+  HotkeyConflictOwnersHint,
+  SecondVpnSettings,
+  CalendarFeedsSettings,
+  LocalPluginsSettings,
+} from '../components/V144Settings';
 import { usePetLibrary } from '../characters/pet-library';
+import { useGalleryPreview } from '../characters/use-gallery-preview';
 import {
   Palette as WoodsPalette,
   Snowflake as WoodsSnowflake,
@@ -380,19 +388,28 @@ var U = o(),
     { id: `holiday`, label: n(`Праздничные персонажи`, `Holiday characters`) },
     { id: `codex`, label: n(`Локальные питомцы Codex`, `Local Codex pets`) },
   ];
-function tt({ c: e, mood: t }) {
+function GalleryPreview({ item, mood, selected }) {
+  const { ref, visible } = useGalleryPreview();
+  const [active, setActive] = F.useState(false);
+  return U.jsx('div', {
+    ref, className: 'size-full', 'data-gallery-preview': item.id,
+    onPointerEnter: () => setActive(true), onPointerLeave: () => setActive(false),
+    children: visible ? U.jsx(tt, { c: item, mood, animate: selected || active }) : null,
+  });
+}
+function tt({ c: e, mood: t, animate }) {
   return e.kind === `slot`
     ? (0, U.jsx)(`div`, {
         className: `grid h-full w-full place-items-center rounded-b-[22px] bg-black`,
-        children: (0, U.jsx)(ue, { id: e.id, mood: t, width: 150, height: 74 }),
+        children: (0, U.jsx)(ue, { id: e.id, mood: t, width: 150, height: 74, still: !animate }),
       })
     : (0, U.jsx)(`div`, {
         className: `relative flex h-full w-full justify-center ${e.kind === `attach` ? `origin-top scale-[0.84]` : ``}`,
         children: (0, U.jsxs)(`div`, {
           className: `relative mt-0 h-[30px] w-[118px] ${e.kind === `liquid` ? `` : `rounded-b-[15px] bg-black`} ${e.id === `tail` ? `-translate-x-4` : ``}`,
           children: [
-            e.kind === `liquid` && (0, U.jsx)(xe, { mood: t }),
-            e.kind === `attach` && (0, U.jsx)(k, { id: e.id, mood: t }),
+            e.kind === `liquid` && (0, U.jsx)(xe, { mood: t, still: !animate }),
+            e.kind === `attach` && (0, U.jsx)(k, { id: e.id, mood: t, still: !animate }),
           ],
         }),
       });
@@ -432,7 +449,7 @@ function nt({ value: e, onChange: t, pro: r, onLocked: i, favorites = [], onTogg
               (0, U.jsxs)(`div`, {
                 className: `relative h-[78px] overflow-hidden rounded-lg bg-[#1d1d20]`,
                 children: [
-                  (0, U.jsx)(tt, { c: item, mood: a }),
+                  (0, U.jsx)(GalleryPreview, { item, mood: a, selected }),
                   onToggleFav &&
                     (0, U.jsx)(`span`, {
                       role: `button`,
@@ -1642,6 +1659,8 @@ function kt({ pro: e }) {
       u(`claude`, `Claude Code`, t?.claude),
       u(`codex`, `Codex`, t?.codex),
       u(`opencode`, `opencode`, t?.opencode),
+      u(`hermes`, `Hermes`, t?.hermes),
+      u(`deepseek`, `DeepSeek Harness`, t?.deepseek),
       (0, U.jsx)(`div`, {
         "data-codex-hook-trust": !0,
         className: `text-[11.5px] leading-snug text-white/45`,
@@ -2223,9 +2242,10 @@ function zt() {
       z && xt().some((e) => e.id === z.id) && b(z.id);
     }, [z]),
     (0, F.useEffect)(() => {
-      if (e) woodsLastSettingsPage = y;
-      ie?.scrollTo({ top: 0 });
-    }, [e, y, ie]));
+      if (!ie) return;
+      woodsLastSettingsPage = y;
+      ie.scrollTo({ top: 0 });
+    }, [y, ie]));
   let B = (e) => {
       r.sttKeySet(e)
         .then((e) => {
@@ -2294,17 +2314,17 @@ function zt() {
   let H = (n) => {
     setSaveError(``);
     let o = { ...(i.current ?? e), ...n };
-    ((i.current = o),
-      t(o),
-      (a.current += 1),
-      r
+    i.current = o;
+    t(o);
+    a.current += 1;
+    return r
         .settingsSet(n)
         .then((warnings) => { f(warnings); if (warnings?.length) setSaveError(warnings.join(`\n`)); })
         .catch((error) => { setSaveError(String(error)); void r.settingsGet().then((saved) => {i.current=saved; t(saved);}).catch(() => {}); })
         .finally(() => {
           --a.current;
           if (a.current === 0) void r.settingsGet().then((saved) => { if (a.current === 0) {i.current=saved; t(saved);} }).catch(() => {});
-        }));
+        });
   };
   return (0, U.jsx)(WoodsSettingsProviders, {
     settings:e,
@@ -2455,6 +2475,21 @@ function zt() {
                                   { value: `normal`, label: n(`Обычный`, `Usual`) },
                                   { value: `large`, label: n(`Крупный`, `Large`) },
                                 ],
+                              }),
+                            }),
+                            (0, U.jsx)(J, {
+                              since: `1.4.4`,
+                              preview: `idle`,
+                              stacked: !0,
+                              title: n(`Оттенок персонажа`, `Character tint`),
+                              hint: n(
+                                `Лёгкая тонировка питомца под палитру рабочего стола`,
+                                `Subtle colour tint for your companion to match your wallpaper`,
+                              ),
+                              children: (0, U.jsx)(CharacterTintPicker, {
+                                value: e.characterTint ?? ``,
+                                onChange: (v) => H({ characterTint: v }),
+                                ru: !n_is_en(),
                               }),
                             }),
                           ],
@@ -2619,7 +2654,7 @@ function zt() {
                             }),
                           (P.length > 1 || e.fullscreenMoveToOtherMonitor === !0) &&
                             (0, U.jsx)(J, {
-                              since: `1.5.0`,
+                              since: `1.4.4`,
                               title: n(
                                 `Переносить на другой монитор в играх`,
                                 `Move to another monitor in fullscreen`,
@@ -2635,7 +2670,7 @@ function zt() {
                             }),
                           (P.length > 1 || e.monitorFollowCursor === !0) &&
                             (0, U.jsx)(J, {
-                              since: `1.5.0`,
+                              since: `1.4.4`,
                               title: n(
                                 `Следовать за монитором с курсором`,
                                 `Follow the cursor's monitor`,
@@ -2647,6 +2682,93 @@ function zt() {
                               children: (0, U.jsx)(Y, {
                                 value: e.monitorFollowCursor === !0,
                                 onChange: (v) => H({ monitorFollowCursor: v }),
+                              }),
+                            }),
+                          (P.length > 1 || e.allMonitors === !0) &&
+                            (0, U.jsx)(J, {
+                              since: `1.4.4`,
+                              title: n(
+                                `Показывать на всех мониторах сразу`,
+                                `Show on all monitors at once`,
+                              ),
+                              hint: n(
+                                `Нативное GPU-зеркало (Windows DWM, ~1–2 МБ RAM, 0% CPU) дублирует живую пилюлю на остальные экраны и автоматически передаёт интерактивный остров туда, где курсор`,
+                                `Native Windows DWM GPU mirror (~1–2 MB RAM, 0% CPU) duplicates the live pill to other displays and hands off the interactive island when your cursor moves there`,
+                              ),
+                              children: (0, U.jsx)(Y, {
+                                value: e.allMonitors === !0,
+                                onChange: (v) => H({ allMonitors: v }),
+                              }),
+                            }),
+                          (0, U.jsx)(J, {
+                            since: `1.4.4`,
+                            stacked: !0,
+                            title: n(`Расположение острова на экране`, `Island screen position`),
+                            hint: n(
+                              `Сверху (как вырез), снизу экрана, прямо у панели задач или автоматически (при автоскрытии панели задач)`,
+                              `Top edge, bottom edge, anchored beside the taskbar, or auto-detecting an auto-hidden taskbar`,
+                            ),
+                            children: (0, U.jsx)(X, {
+                              value: e.positionMode || `top`,
+                              onChange: (v) => H({ positionMode: v }),
+                              options: [
+                                { value: `top`, label: n(`Сверху`, `Top`) },
+                                { value: `bottom`, label: n(`Снизу`, `Bottom`) },
+                                { value: `taskbar`, label: n(`Панель задач`, `Taskbar`) },
+                                { value: `auto`, label: n(`Авто`, `Auto`) },
+                              ],
+                            }),
+                          }),
+                          (0, U.jsx)(J, {
+                            since: `1.4.4`,
+                            preview: `idle`,
+                            title: n(`Полоска батареи по краю острова`, `Battery edge bar`),
+                            hint: n(
+                              `Тонкая светящаяся полоска заряда по верхнему краю пилюли (цвет меняется при зарядке и низком заряде)`,
+                              `A thin glowing battery progress bar along the top edge of the pill`,
+                            ),
+                            children: (0, U.jsx)(Y, {
+                              value: e.batteryBar === !0,
+                              onChange: (v) => H({ batteryBar: v }),
+                            }),
+                          }),
+                          e.batteryBar === !0 &&
+                            (0, U.jsx)(J, {
+                              since: `1.4.4`,
+                              preview: `idle`,
+                              title: n(`Толщина полоски батареи`, `Battery bar height`),
+                              children: (0, U.jsx)(Q, {
+                                value: e.batteryBarHeight ?? 2,
+                                min: 1,
+                                max: 6,
+                                step: 1,
+                                unit: `px`,
+                                onChange: (v) => H({ batteryBarHeight: v }),
+                              }),
+                            }),
+                          (0, U.jsx)(J, {
+                            since: `1.4.4`,
+                            title: n(`Боковой док быстрого запуска`, `Side quick-launch dock`),
+                            hint: n(
+                              `Лёгкая нативная выдвижная панель у края экрана (~2 МБ RAM, без WebView2) с иконками из твоего Лаунчера. Появляется при касании края экрана мышью`,
+                              `Lightweight native slide-out dock at the screen edge (~2 MB RAM, no WebView2) showing your pinned Launcher apps when your cursor touches the edge`,
+                            ),
+                            children: (0, U.jsx)(Y, {
+                              value: e.launcherDock === !0,
+                              onChange: (v) => H({ launcherDock: v }),
+                            }),
+                          }),
+                          e.launcherDock === !0 &&
+                            (0, U.jsx)(J, {
+                              since: `1.4.4`,
+                              title: n(`Сторона экрана для бокового дока`, `Side dock screen edge`),
+                              children: (0, U.jsx)(X, {
+                                value: e.launcherDockSide === `left` ? `left` : `right`,
+                                onChange: (v) => H({ launcherDockSide: v }),
+                                options: [
+                                  { value: `left`, label: n(`Слева`, `Left`) },
+                                  { value: `right`, label: n(`Справа`, `Right`) },
+                                ],
                               }),
                             }),
                           (0, U.jsx)(J, {
@@ -3229,6 +3351,7 @@ function zt() {
                                 : raw;
                               return (0, U.jsx)(`div`, { children: text }, raw);
                             }),
+                            (0, U.jsx)(HotkeyConflictOwnersHint, { ru: !n_is_en() }),
                           ],
                         }),
                       De &&
@@ -3409,6 +3532,18 @@ function zt() {
                         children: (0, U.jsx)($, {
                           value: e.hotkeyVpn ?? ``,
                           onChange: (e) => H({ hotkeyVpn: e }),
+                        }),
+                      }),
+                      (0, U.jsx)(J, {
+                        since: `1.4.4`,
+                        title: n(`Второй VPN: включить / выключить`, `Second VPN: on / off`),
+                        hint: n(
+                          `Переключает второй свой VPN-клиент из раздела «Модули → Центр управления»`,
+                          `Toggles the second custom VPN slot configured under Modules → Control centre`,
+                        ),
+                        children: (0, U.jsx)($, {
+                          value: e.hotkeyVpn2 ?? ``,
+                          onChange: (v) => H({ hotkeyVpn2: v }),
                         }),
                       }),
                       (0, U.jsx)(J, {
@@ -4026,6 +4161,42 @@ function zt() {
                           onChange: (e) => H({ showPrivacy: e }),
                         }),
                       }),
+                      (0, U.jsx)(J, {
+                        since: `1.4.4`,
+                        title: n(`Статус активного звонка`, `Active call status`),
+                        hint: n(
+                          `Отображает длительность звонка Discord, Zoom, Telegram или Teams на «Главной» с быстрым мьютом микрофона`,
+                          `Shows live call duration for Discord, Zoom, Telegram or Teams on Home with quick mic mute`,
+                        ),
+                        children: (0, U.jsx)(Y, {
+                          value: e.showCallStatus !== !1,
+                          onChange: (v) => H({ showCallStatus: v }),
+                        }),
+                      }),
+                      (0, U.jsx)(J, {
+                        since: `1.4.4`,
+                        title: n(`Жесты тачпада (смахивание карточек)`, `Touchpad horizontal swipe`),
+                        hint: n(
+                          `Смах двумя пальцами по горизонтали мгновенно закрывает всплывающую карточку`,
+                          `Two-finger horizontal swipe dismisses the current pop-up card`,
+                        ),
+                        children: (0, U.jsx)(Y, {
+                          value: e.touchpadGestures !== !1,
+                          onChange: (v) => H({ touchpadGestures: v }),
+                        }),
+                      }),
+                      (0, U.jsx)(J, {
+                        since: `1.4.4`,
+                        title: n(`Музыка с телефона через Sefirah`, `Phone music via Sefirah`),
+                        hint: n(
+                          `Принимает статус воспроизведения Android-телефона через локальный мост /sefirah`,
+                          `Receives Android media playback over the local /sefirah bridge endpoint`,
+                        ),
+                        children: (0, U.jsx)(Y, {
+                          value: e.sefirahBridge !== !1,
+                          onChange: (v) => H({ sefirahBridge: v }),
+                        }),
+                      }),
                         ],
                       }),
                       (0, U.jsxs)(SettingGroup, {
@@ -4214,6 +4385,19 @@ function zt() {
                         }),
                       }),
                       e.agentsStatus !== !1 && (0, U.jsx)(kt, { pro: l.pro }),
+                      e.agentsStatus !== !1 &&
+                        (0, U.jsx)(J, {
+                          since: `1.4.4`,
+                          title: n(`Свечение острова во время работы агента`, `Glowing aura while an agent runs`),
+                          hint: n(
+                            `Мягкий лавандовый контур вокруг пилюли, пока ИИ-агент выполняет задачу`,
+                            `Soft lavender glow around the pill while a terminal AI agent is working`,
+                          ),
+                          children: (0, U.jsx)(Y, {
+                            value: e.agentAura !== !1,
+                            onChange: (v) => H({ agentAura: v }),
+                          }),
+                        }),
                       e.agentsStatus !== !1 &&
                         (0, U.jsx)(J, {
                           since: `1.2.8`,
@@ -4572,6 +4756,7 @@ function zt() {
                       { id: `modules-telemetry`, label: n(`Датчики и заряд`, `Load & batteries`) },
                       { id: `modules-search`, label: n(`Поиск и заметки`, `Search & notes`) },
                       { id: `modules-controls`, label: n(`Центр управления`, `Control centre`) },
+                      { id: `modules-extensions`, label: n(`Календарь и плагины`, `Calendar & plugins`) },
                     ],
                     onAnchor: jumpAnchor,
                     stage: (0, U.jsx)(mt, { scene: ce ? oe : `home`, live: ce, s: e, license: l, onScene: pickScene }),
@@ -4667,7 +4852,7 @@ function zt() {
                       }),
                       e.paletteFiles !== !1 &&
                         (0, U.jsx)(J, {
-                          since: `1.5.0`,
+                          since: `1.4.4`,
                           title: n(`Использовать Everything (поиск по всему ПК)`, `Use Everything (instant PC-wide search)`),
                           hint: n(
                             `Если установлен и запущен Voidtools Everything, Alt+Space мгновенно ищет по всем дискам; иначе автоматически работает встроенный поиск по папкам ниже`,
@@ -4749,6 +4934,19 @@ function zt() {
                         }),
                       }),
                       (0, U.jsx)(bt, { s: e, save: H }),
+                      (0, U.jsx)(SecondVpnSettings, { s: e, save: H, ru: !n_is_en(), Toggle: Y }),
+                        ],
+                      }),
+                      (0, U.jsxs)(SettingGroup, {
+                        id: `modules-extensions`,
+                        title: n(`Календарь ICS и локальные плагины`, `ICS Calendar & local plugins`),
+                        children: [
+                          (0, U.jsx)(CalendarFeedsSettings, {
+                            feeds: Array.isArray(e.calendarFeeds) ? e.calendarFeeds : [],
+                            save: H,
+                            ru: !n_is_en(),
+                          }),
+                          (0, U.jsx)(LocalPluginsSettings, { ru: !n_is_en(), Toggle: Y }),
                         ],
                       }),
                     ],

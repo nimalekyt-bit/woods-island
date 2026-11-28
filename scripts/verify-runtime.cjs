@@ -338,13 +338,18 @@ async function quit(client) {
 }
 
 (async () => {
-  const tempRoot = process.env.WOODS_QA_TEMP || path.join(process.env.CARGO_TARGET_DIR || path.join(root,'src-tauri','target'), 'qa-temp', 'woodscorp_obs');
+  const tempRoot = path.resolve(process.env.WOODS_QA_TEMP || path.join(process.env.CARGO_TARGET_DIR || path.join(root,'src-tauri','target'), 'qa-temp', 'woodscorp_obs'));
   await fs.mkdir(tempRoot,{recursive:true});
   const directory = await fs.mkdtemp(path.join(tempRoot, 'island-acceptance-'));
   const exe = path.join(directory, 'woods-island.exe');
   await fs.copyFile(suppliedExe, exe);
   const dataDir = path.join(directory, 'data');
   await fs.mkdir(dataDir);
+  if(process.env.WOODS_TEST_REAL_TWITCH==='1'){
+    await fs.writeFile(path.join(dataDir,'launcher.json'),JSON.stringify([{
+      id:'woods-qa-existing-twitch',path:'https://www.twitch.tv',name:'Existing Twitch QA',icon:'https://www.twitch.tv/favicon.ico',
+    }]));
+  }
   const scratchDir=path.join(directory,'tmp');
   await fs.mkdir(scratchDir);
   let weatherRequests=0, lyricsRequests=0;
@@ -389,6 +394,19 @@ async function quit(client) {
   const agentHome=path.join(directory,'agent-home');
   const agentConfigs=[['.claude/settings.json',JSON.stringify({permissions:{allow:['Read']},hooks:{Stop:[{hooks:[{type:'command',command:'fixture-notify.exe'}]}]}})],['.codex/config.toml','# untouched fixture\nnotify = ["fixture-notify.exe"]\nmodel = "fixture"\n'],['.config/opencode/opencode.json','{}']];
   for(const [name,content]of agentConfigs){const file=path.join(agentHome,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,content);}
+  const launcherPickerCheck='Launcher picker searches shortcuts, adds with the keyboard, and prevents duplicates';
+  const fixtureNames=['Woods QA Picker Alpha','Woods QA Picker Beta','Woods QA Picker Gamma','Woods QA Picker Omega','Woods QA Picker Sigma'];
+  const startMenu=path.join(directory,'appdata','Microsoft','Windows','Start Menu','Programs');
+  const pickerShortcuts=fixtureNames.map(name=>path.join(startMenu,`${name}.lnk`));
+  if(!testFilter||testFilter.test(launcherPickerCheck)){
+    await fs.mkdir(startMenu,{recursive:true});
+    const duplicateDir=path.join(startMenu,'Duplicate fixture');
+    await fs.mkdir(duplicateDir,{recursive:true});
+    const duplicatePaths=[startMenu,duplicateDir].map(dir=>path.join(dir,'Woods QA Duplicate.lnk'));
+    const command="$shell=New-Object -ComObject WScript.Shell; foreach($file in ($env:WOODS_QA_LINKS | ConvertFrom-Json)) { $link=$shell.CreateShortcut($file); $link.TargetPath=$env:WOODS_QA_EXE; $link.IconLocation=$env:WOODS_QA_EXE+',0'; $link.Save() }";
+    const created=spawnSync('powershell.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,env:{...process.env,WOODS_QA_LINKS:JSON.stringify([...pickerShortcuts,...duplicatePaths]),WOODS_QA_EXE:exe}});
+    assert.equal(created.status,0,created.stderr);
+  }
   async function launch(){
     proc = spawn(exe, [], { cwd: directory, windowsHide: true, stdio: ['ignore','pipe','pipe'], env: { ...process.env, TEMP:scratchDir, TMP:scratchDir, APPDATA: path.join(directory, 'appdata'), WOODS_ISLAND_DATA_DIR: dataDir, WOODS_ISLAND_AGENT_HOME:agentHome, WOODS_ISLAND_NODE:process.execPath, WOODS_ISLAND_STEAM_PATH:path.join(directory,'steam'), WOODS_ISLAND_MUSIC_PORT:String(musicPort), WOODS_ISLAND_WEATHER_URL:weatherUrl, WOODS_ISLAND_LYRICS_URL:weatherUrl.replace('/forecast','/lyrics'), WOODS_ISLAND_WEBAI_TEST_URL:webAiUrl, WOODS_ISLAND_PASSIVE_QA:'1', WOODS_QA_SKIP_CLIPBOARD:'1', WOODS_PHONE_QA_LOOPBACK:'1', WEBVIEW2_USER_DATA_FOLDER:path.join(directory,'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
     proc.stdout.on('data', data => process.stdout.write(data));
@@ -416,7 +434,11 @@ async function quit(client) {
   const persisted = new Map();
   const fixture = path.join(directory,'fixture.txt');
   await fs.writeFile(fixture,'Woods Island acceptance · Проверка');
-  await check('Main UI mounts', async () => { assert(await main.evaluate('!!document.querySelector("[data-island]")')); });
+  await check('Main UI mounts without loading the rich note editor', async () => {
+    assert(await main.evaluate('!!document.querySelector("[data-island]")'));
+    const { frameTree } = await main.command('Page.getResourceTree');
+    assert(!(frameTree.resources ?? []).some(resource => resource.url.includes('vendor-editor-')));
+  });
   await check('First Alt+Space event and subsequent openings animate the palette',async()=>{
     const prior=await main.invoke('settings_get');
     const measure=()=>main.evaluate(`new Promise(async resolve=>{
@@ -455,7 +477,8 @@ async function quit(client) {
     assert.equal(d.style & 0x00C00000, 0);
     assert(d.exStyle & 0x08000000, 'WS_EX_NOACTIVATE is required');
     assert(d.exStyle & 0x00200000, 'WS_EX_NOREDIRECTIONBITMAP avoids the native glass canvas');
-    assert.equal(d.exStyle & 0x00080000,0,'WS_EX_LAYERED must not be injected');
+    assert.equal(Boolean(d.exStyle & 0x00080000), d.inputTransparent,
+      'WS_EX_LAYERED is enabled only while the island passes clicks through');
     assert.equal(d.width, Math.round(760 * d.scale));
     assert(d.bounds && d.bounds[2] <= d.width && d.bounds[3] <= d.height);
     return d;
@@ -643,9 +666,244 @@ async function quit(client) {
     const created=spawnSync('powershell.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,env:{...process.env,WOODS_QA_LINK:shortcut,WOODS_QA_EXE:exe}});assert.equal(created.status,0,created.stderr);
     const before=await main.invoke('launcher_list');const items=await main.invoke('launcher_add',{paths:[shortcut,exe]});
     for(const target of [shortcut,exe]){const item=items.find(item=>item.path===target);assert(item);assert.match(item.icon,/^data:image\/png;base64,/);const image=rgbaPng(Buffer.from(item.icon.split(',')[1],'base64'));assert(image.width>=24&&image.height>=24);}
+    const mixedSeparators=path.dirname(shortcut).replace(/\\/g,'/')+'\\'+path.basename(shortcut);
+    assert.match(await main.invoke('palette_icon',{path:mixedSeparators}),/^data:image\/png;base64,/,'Previously saved paths resolve with mixed separators');
     const saved=JSON.parse(await fs.readFile(path.join(dataDir,'launcher.json'),'utf8'));assert(saved.some(item=>item.path===shortcut&&item.icon));
     for(const item of items.filter(item=>!before.some(previous=>previous.id===item.id)))await main.invoke('launcher_remove',{id:item.id});
     return {shortcutAndExecutable:true,persistedPng:true,onlyOwnedFixtures:true};
+  });
+  await check(launcherPickerCheck,async()=>{
+    const prior=await main.invoke('settings_get');
+    const editState=state=>main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.setState(${JSON.stringify(state)});})()`);
+    const click=async selector=>{
+      const point=await main.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest',inline:'nearest'});const {x,y,width,height}=e.getBoundingClientRect();return {x:x+width/2,y:y+height/2};})()`);
+      await main.command('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
+      await main.command('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
+    };
+    const key=async (value,code,modifiers=0,physical=value)=>{
+      for(const type of ['keyDown','keyUp'])await main.command('Input.dispatchKeyEvent',{type,key:value,code:physical,windowsVirtualKeyCode:code,modifiers});
+    };
+    const picker='[data-launcher-picker]', search='[data-launcher-search]';
+    const urlField='[data-launcher-url]', nameField='[data-launcher-link-name]';
+    const clipboardFixture=process.env.WOODS_QA_LAUNCHER_CLIPBOARD==='1';
+    const testLinks=['https://example.test/woods','https://example.test/woods-quick?tab=1#qa'];
+    const clipText=text=>fs.writeFile(path.join(dataDir,'launcher-qa-clipboard.txt'),text);
+    const fieldValue=(selector,value)=>waitFor(main,`document.querySelector(${JSON.stringify(selector)})?.value===${JSON.stringify(value)}`,'Pasted text in '+selector);
+    const ctrlV=(character='v')=>key(character,86,2,'KeyV');
+    const searchOpen=`document.activeElement===document.querySelector('${search}')&&!!document.querySelector('${search}')`;
+    const open=async()=>{
+      await click('[data-launcher-plus]');
+      await waitFor(main,searchOpen,'Launcher picker opens with input focus');
+    };
+    const type=text=>main.command('Input.insertText',{text});
+    const samePath=(left,right)=>typeof left==='string'&&path.win32.normalize(left).toLowerCase()===path.win32.normalize(right).toLowerCase();
+    const savedPath=pickerShortcuts[0];
+    const useFileDialog=process.env.WOODS_TEST_FILE_PICKER==='1';
+    const closeFileDialog=()=>{
+      const script=[
+        '$ErrorActionPreference = "Stop"',
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        "Add-Type @'",
+        'using System;',
+        'using System.Runtime.InteropServices;',
+        'using System.Text;',
+        'public static class WoodsQaDialog {',
+        '  public delegate bool Callback(IntPtr window, IntPtr parameter);',
+        '  [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr parameter);',
+        '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);',
+        '  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);',
+        '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);',
+        '  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);',
+        '  public static bool TryClose(int pid) {',
+        '    bool closed = false;',
+        '    EnumWindows((window, ignored) => {',
+        '      int process; GetWindowThreadProcessId(window, out process);',
+        '      if (process != pid || !IsWindowVisible(window)) return true;',
+        '      var name = new StringBuilder(128); GetClassName(window, name, 128);',
+        '      if (name.ToString() != "#32770") return true;',
+        '      closed = PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);',
+        '      return false;',
+        '    }, IntPtr.Zero);',
+        '    return closed;',
+        '  }',
+        '}',
+        "'@",
+        'for($attempt=0;$attempt -lt 64;$attempt++){ if([WoodsQaDialog]::TryClose([int]$env:WOODS_QA_DIALOG_PID)){exit}; Start-Sleep -Milliseconds 125 }',
+        'throw "Owned Windows file dialog did not open"',
+      ].join('\r\n');
+      const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{
+        encoding:'utf8',windowsHide:true,timeout:18000,
+        env:{...process.env,WOODS_QA_DIALOG_PID:String(proc.pid)},
+      });
+      assert.equal(result.status,0,result.stderr||String(result.error));
+    };
+    try{
+      await main.invoke('settings_set',{settings:{moduleLauncher:true,homeHidden:[],theme:'dark',scale:100,openOnHover:false,autoHide:false,showPeripherals:false}});
+      await editState({expanded:true,palette:false,peek:null,tab:'home',pinned:true,tall:false});
+      await waitFor(main,'!!document.querySelector("[data-launcher-plus]")','Launcher insertion button');
+      await pause(600);
+      await open();
+      assert.equal((await main.invoke('palette_apps')).filter(item=>item.name==='Woods QA Duplicate').length,1,'Same target in both shortcut folders appears once');
+      if(useFileDialog){
+        const before=await main.invoke('launcher_list');
+        await click('[data-launcher-browse]');
+        closeFileDialog();
+        await waitFor(main,`document.querySelector('${picker}')?.getAttribute('aria-busy')==='false'`,'Cancelling the Windows dialog returns to the picker');
+        assert.deepEqual(await main.invoke('launcher_list'),before,'Cancelling does not add a shortcut');
+        assert(await main.evaluate(`!document.querySelector('${picker} [role="alert"]')`),'Cancelling is handled without an error');
+        await click(search);
+        await waitFor(main,searchOpen,'Search remains usable after the Windows dialog closes');
+      }
+      const appQuery='цщщвы йф зшслук';
+      if(clipboardFixture){
+        await clipText(appQuery);
+        await ctrlV('м');
+        await fieldValue(search,appQuery);
+      }else await type(appQuery);
+      await waitFor(main,`document.querySelector('${picker}')?.textContent.includes(${JSON.stringify(fixtureNames[4])})`,'Launcher keyboard-layout search');
+      const layout=await main.evaluate(`(()=>{
+        const panel=document.querySelector('${picker}'),home=panel.closest('[data-home]'),box=panel.getBoundingClientRect(),viewport=home.getBoundingClientRect();
+        const browse=panel.querySelector('[data-launcher-browse]'),footer=browse.getBoundingClientRect(),list=panel.querySelector('[data-launcher-results]');
+        return {top:box.top,homeTop:viewport.top,left:box.left,homeLeft:viewport.left,right:box.right,homeRight:viewport.right,footer:footer.bottom,homeBottom:viewport.bottom,listHeight:list.clientHeight,listScrolls:list.scrollHeight>list.clientHeight,footerLayout:getComputedStyle(browse).display};
+      })()`);
+      assert(layout.top>=layout.homeTop-1 && layout.left>=layout.homeLeft-1 && layout.right<=layout.homeRight+1 && layout.footer<=layout.homeBottom+1,JSON.stringify(layout));
+      assert(layout.listHeight<=112&&layout.listScrolls&&layout.footerLayout==='flex',JSON.stringify(layout));
+      await key('ArrowDown',40);
+      const selected=await main.evaluate(`document.querySelector('${picker} [aria-selected="true"]').dataset.launcherApp`);
+      assert(samePath(selected,savedPath),'ArrowDown selects the next result: '+selected);
+      await waitFor(main,`!!document.querySelector('${picker} [aria-selected="true"] [data-program-icon]')`,'Selected shortcut uses its Windows icon');
+      const shot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'launcher-picker-dark.png'),Buffer.from(shot.data,'base64'));
+      await key('Enter',13);
+      await waitFor(main,`!document.querySelector('${picker}')`,'Adding a result closes the picker');
+      const saved=JSON.parse(await fs.readFile(path.join(dataDir,'launcher.json'),'utf8'));
+      assert(saved.some(item=>samePath(item.path,savedPath)&&item.icon),'Shortcut saved with icon');
+      await main.invoke('settings_set',{settings:{theme:'light',scale:80}});
+      await pause(650);
+      await open();
+      await type(fixtureNames[0]);
+      await waitFor(main,`document.querySelector('${picker} [role="option"]')?.getAttribute('aria-disabled')==='true'`,'Existing result is marked as added');
+      await key('Enter',13);
+      assert(await main.evaluate(searchOpen),'Enter leaves an existing result alone');
+      const lightShot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'launcher-picker-light.png'),Buffer.from(lightShot.data,'base64'));
+      const repeated=await main.invoke('launcher_add',{paths:[savedPath,savedPath.toUpperCase()]});
+      assert.equal(repeated.filter(item=>samePath(item.path,savedPath)).length,1);
+      await click('[data-launcher-link]');
+      await waitFor(main,'!!document.querySelector("[data-launcher-add]")','Link editor opens from picker');
+      await key('Escape',27);
+      await waitFor(main,'!document.querySelector("[data-launcher-add]")&&!!document.querySelector("[data-launcher-plus]")','Escape closes the link editor only');
+      if(clipboardFixture){
+        await open();
+        await click('[data-launcher-link]');
+        await waitFor(main,`document.activeElement?.matches('${urlField}')`,'URL field receives focus after launcher picker');
+        await clipText('example.test/woods');
+        await ctrlV();
+        await fieldValue(urlField,'example.test/woods');
+        await click(nameField);
+        await clipText('Woods — сайт');
+        await ctrlV();
+        await fieldValue(nameField,'Woods — сайт');
+        const websiteShot=await main.command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(directory,'launcher-website-paste.png'),Buffer.from(websiteShot.data,'base64'));
+        await click('[data-launcher-add-ok]');
+        await waitFor(main,'!document.querySelector("[data-launcher-add]")','Website saved from the URL form');
+        assert((await main.invoke('launcher_list')).some(item=>item.path===testLinks[0]&&item.name==='Woods — сайт'));
+
+        await open();
+        await clipText(testLinks[1]);
+        await ctrlV();
+        await fieldValue(search,testLinks[1]);
+        await waitFor(main,'document.querySelector("[data-launcher-website]")?.getAttribute("aria-selected")==="true"','Pasted link is offered as a website');
+        await key('Enter',13);
+        await waitFor(main,`document.activeElement?.matches('${urlField}')`,'Website selection focuses the filled URL');
+        await fieldValue(urlField,testLinks[1]);
+        await main.evaluate(`document.querySelector('${urlField}').select()`);
+        await clipText('file:///C:/Windows/notepad.exe');
+        await click('[data-launcher-paste-url]');
+        await fieldValue(urlField,'file:///C:/Windows/notepad.exe');
+        await key('Enter',13);
+        assert(await main.evaluate('document.querySelector("[data-launcher-add-note]")?.classList.contains("text-danger")'));
+        await main.evaluate(`document.querySelector('${urlField}').select()`);
+        await clipText(testLinks[1]);
+        await click('[data-launcher-paste-url]');
+        await fieldValue(urlField,testLinks[1]);
+        await key('Enter',13);
+        await waitFor(main,'!document.querySelector("[data-launcher-add]")','Quick website saved with Enter');
+        assert((await main.invoke('launcher_list')).some(item=>item.path===testLinks[1]&&item.name==='example.test'));
+      }
+      await open();
+      await type('zzzzz-wood-picker-no-results');
+      await waitFor(main,`!document.querySelector('${picker} [role="option"]')&&!!document.querySelector('${picker} [role="status"]')`,'Empty results stay actionable');
+      await key('Escape',27);
+      await waitFor(main,`!document.querySelector('${picker}')&&!!document.querySelector('[data-launcher-plus]')`,'Escape closes the picker only');
+      return {nativeShortcut:true,activeResult:selected,focus:true,layout,appIcon:true,keyboardLayoutRecovery:true,saved:true,duplicateGuard:true,emptyResults:true,linkEditor:true,
+        ...(clipboardFixture?{ctrlVPastesOnRussianLayout:true,ctrlVPastesIntoUrlAndTitle:true,bareDomainSavesAsHttps:true,quickWebsiteAction:true,pasteButtonReplacesSelection:true,nonWebSchemeRejected:true}:{}),
+        fileDialog:useFileDialog?'opened and cancelled':'skipped'};
+    }finally{
+      for(const item of (await main.invoke('launcher_list')).filter(item=>testLinks.includes(item.path)||pickerShortcuts.some(shortcut=>samePath(item.path,shortcut))))await main.invoke('launcher_remove',{id:item.id});
+      await main.invoke('settings_set',{settings:prior});
+      await editState({expanded:false,pinned:false,holdOpen:false,peek:null});
+    }
+  });
+  await check('Launcher websites save with the dock enabled and cache favicon artwork independently', async () => {
+    const prior=await main.invoke('settings_get');
+    const previousIds=new Set((await main.invoke('launcher_list')).map(item=>item.id));
+    const png=await fs.readFile(path.join(root,'src-tauri','icons','32x32.png'));
+    const header=Buffer.alloc(22);
+    header.writeUInt16LE(1,2);
+    header.writeUInt16LE(1,4);
+    header[6]=32; header[7]=32;
+    header.writeUInt16LE(1,10); header.writeUInt16LE(32,12);
+    header.writeUInt32LE(png.length,14); header.writeUInt32LE(22,18);
+    const icon=Buffer.concat([header,png]);
+    let response;
+    const server=http.createServer((request,outgoing)=>{
+      if(request.url==='/favicon.ico')response=outgoing;
+      else {outgoing.statusCode=404;outgoing.end();}
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const origin='http://127.0.0.1:'+server.address().port;
+    try{
+      await main.invoke('settings_set',{settings:{launcherDock:true,launcherDockSide:'right'}});
+      const started=Date.now();
+      const saved=await main.invoke('launcher_add_link',{link:origin+'/stream',name:'Woods fixture site',icon:{kind:'auto'}});
+      const saveMs=Date.now()-started;
+      assert(saveMs<4000,'Saving must finish while the favicon server holds its response');
+      const site=saved.find(item=>item.path===origin+'/stream');
+      assert.equal(site?.icon,origin+'/favicon.ico');
+      for(let i=0;!response&&i<30;i++)await pause(100);
+      assert(response,'Favicon request uses the original origin and port');
+      response.writeHead(200,{'Content-Type':'application/octet-stream'});
+      response.end(icon);
+      const cached=`window.__TAURI_INTERNALS__.invoke('launcher_list').then(items=>items.find(item=>item.id===${JSON.stringify(site.id)})?.icon?.startsWith('data:image/png;base64,'))`;
+      await waitFor(main,cached,'Native dock-compatible PNG after the site is saved');
+      const stored=JSON.parse(await fs.readFile(path.join(dataDir,'launcher.json'),'utf8')).find(item=>item.id===site.id);
+      const data=rgbaPng(Buffer.from(stored.icon.split(',')[1],'base64'));
+      assert(data.width===data.height&&data.width<=96&&data.pixels.some((value,index)=>index%4===3&&value>0));
+      const edited=await main.invoke('launcher_edit_link',{id:site.id,link:origin+'/other',name:'Renamed site',icon:{kind:'keep'}});
+      assert.equal(edited.find(item=>item.id===site.id)?.icon,stored.icon);
+      await main.invoke('launcher_remove',{id:site.id});
+      assert(!(await main.invoke('launcher_list')).some(item=>item.id===site.id));
+
+      let twitch;
+      if(process.env.WOODS_TEST_REAL_TWITCH==='1'){
+        await waitFor(main,`window.__TAURI_INTERNALS__.invoke('launcher_list').then(items=>items.some(item=>item.id==='woods-qa-existing-twitch'&&item.icon?.startsWith('data:image/png;base64,')))`,'Existing Twitch shortcut is repaired on startup');
+        await main.invoke('launcher_add_link',{link:'https://www.twitch.tv',name:'Twitch QA',icon:{kind:'auto'}});
+        await waitFor(main,`window.__TAURI_INTERNALS__.invoke('launcher_list').then(items=>items.some(item=>item.name==='Twitch QA'&&item.icon?.startsWith('data:image/png;base64,')))`,'Twitch website favicon decoded by Woods Island');
+        const actual=(await main.invoke('launcher_list')).find(item=>item.name==='Twitch QA');
+        const pixels=rgbaPng(Buffer.from(actual.icon.split(',')[1],'base64'));
+        const purple=Array.from({length:pixels.width*pixels.height},(_,i)=>i*4).filter(i=>pixels.pixels[i+3]>100&&pixels.pixels[i+2]>=120&&pixels.pixels[i+2]>pixels.pixels[i+1]*1.3&&pixels.pixels[i]>70).length;
+        assert(purple>10,'The stored icon contains visible Twitch purple artwork');
+        twitch={width:pixels.width,height:pixels.height,purple,existingShortcutRepaired:true};
+      }
+      return {saveMs,cacheIsPng:true,editAndRemoveWithDock:true,twitch};
+    }finally{
+      server.closeAllConnections();
+      server.close();
+      await main.invoke('settings_set',{settings:prior});
+      for(const item of await main.invoke('launcher_list'))if(!previousIds.has(item.id))await main.invoke('launcher_remove',{id:item.id});
+    }
   });
   await check('Holiday garland follows capsule and MacBook notch edges with glowing lamps in native modes',async()=>{
     const prior=await main.invoke('settings_get');let playing=false,timer;const samples=[];
@@ -1237,7 +1495,7 @@ async function quit(client) {
       await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({expanded:false,holdOpen:false,peek:null,queue:[]}))`);
     }
   });
-  await check('Typed character engine renders 41 builtin and 9 optional characters, pause, sleep and cursor at every scale',async()=>{
+  await check('Typed character engine renders 43 builtin and 9 optional characters, pause, sleep and cursor at every scale',async()=>{
     const prior=await main.invoke('settings_get');
     const measured=[];let playing=false,timer;
     const send=()=>fetch(`http://127.0.0.1:${musicPort}/track`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({trackId:'character-engine-fixture',title:'Character fixture',artist:'Fixture',duration:20000,progress:1000,isPlaying:playing})});
@@ -1246,8 +1504,8 @@ async function quit(client) {
       await send();await main.invoke('media_pick',{id:'ru.yandex.desktop.music.mod.connector'});
       timer=setInterval(()=>void send().catch(()=>{}),80);
       const catalog=await main.evaluate('(async()=>{const {characterCatalog}=await import("/assets/runtime-debug.js");return characterCatalog.map(({id,kind,bitmap})=>({id,kind,source:bitmap?.source}));})()');
-      assert.equal(catalog.length,51);assert.equal(catalog.filter(c=>c.source==='codex').length,9);
-      for(const id of ['snowman','frost','bullfinch','ginger','deer'])assert(catalog.some(c=>c.id===id),'Missing seasonal character '+id);
+      assert.equal(catalog.length,53);assert.equal(catalog.filter(c=>c.source==='codex').length,9);
+      for(const id of ['snowman','frost','bullfinch','ginger','deer','pumpkin','fox'])assert(catalog.some(c=>c.id===id),'Missing seasonal character '+id);
       assert.deepEqual(catalog.filter(c=>c.source==='woods').map(c=>c.id).sort(),approvedBitmapIds.slice().sort(),'The approved eleven bitmap pets are the production authored catalog');
       assert(!catalog.some(c=>c.id==='stardust-beetle'),'Rejected beetle draft must not remain in the production catalog');
       const library=await main.invoke('pets_catalog');
@@ -1308,7 +1566,7 @@ async function quit(client) {
       const focusCheck=await assertPassiveForeground(main);
       const screenshot=await main.command('Page.captureScreenshot',{format:'png'});
       await fs.writeFile(path.join(directory,'typed-character-engine.png'),Buffer.from(screenshot.data,'base64'));
-      return {builtinCharacters:41,optionalCodex:9,optionalStatus:library.status,plainOption:true,scales:[80,100,150,200],states:['idle','music','pause','sleep'],
+      return {builtinCharacters:43,optionalCodex:9,optionalStatus:library.status,plainOption:true,scales:[80,100,150,200],states:['idle','music','pause','sleep'],
         cursor:'Synthetic native coordinates; physical pointer untouched',measured,noFocus:true,...focusCheck};
     }finally{
       clearInterval(timer);await main.invoke('media_pick',{id:null});
@@ -1398,7 +1656,7 @@ async function quit(client) {
     assert.equal(importButton.disabled,false,'Import button must become available after completion');
     if(priorIndex){const nextIndex=await fs.stat(indexPath);assert(nextIndex.mtimeMs>priorIndex.mtimeMs,'Import button must rewrite the native profile index');importButton.indexRewritten=true;}
     const options=await settings.evaluate(`Array.from(document.querySelectorAll('[data-character-music] option')).filter(e=>e.value).map(e=>({id:e.value,disabled:e.disabled}))`);
-    assert.equal(options.length,50);assert.equal(options.filter(p=>!p.id.startsWith('codex-pet-')).length,41);
+    assert.equal(options.length,52);assert.equal(options.filter(p=>!p.id.startsWith('codex-pet-')).length,43);
     for(const id of approvedBitmapIds)assert(options.some(option=>option.id===id&&!option.disabled),'Approved bitmap is selectable in music settings: '+id);
     assert(!options.some(option=>option.id==='stardust-beetle'),'Rejected beetle draft must not remain selectable');
     for(const option of options.filter(p=>p.id.startsWith('codex-pet-'))){const pet=imported.pets.find(p=>'codex-pet-'+p.id===option.id);assert.equal(option.disabled,!pet.available,option.id);}
@@ -2333,7 +2591,7 @@ async function quit(client) {
     }
     await settings.evaluate('document.querySelector("[data-nav=character]").click()');await pause(100);
     const characters=await settings.evaluate('Array.from(document.querySelectorAll("[data-character-music] option")).map(e=>e.value).filter(Boolean)');
-    assert.equal(characters.length,50);
+    assert.equal(characters.length,52);
     const previousCharacter=(await main.invoke('settings_get')).character;
     for(const character of characters){await main.invoke('settings_set',{settings:{character}});await pause(70);assert(await main.evaluate('!!document.querySelector("[data-island]")'));}
     await main.invoke('settings_set',{settings:{character:previousCharacter}});
@@ -2362,12 +2620,6 @@ async function quit(client) {
     return {sections,controlsBySection,charactersMounted:characters.length,rendererReleased:true,recreatedWithoutFocus:true};
   });
   await check('Notes button exports Markdown to Obsidian without overwriting files',async()=>{
-    const loadedAssets=async()=>{
-      const resources=await main.command('Page.getResourceTree');
-      const collect=tree=>[...(tree.resources??[]).map(resource=>resource.url),...(tree.childFrames??[]).flatMap(collect)];
-      return collect(resources.frameTree);
-    };
-    assert.equal((await loadedAssets()).some(name=>name.includes('vendor-editor-')),false,'Rich editor must not load before notes');
     const vault=path.join(directory,'vault');await fs.mkdir(vault);
     await main.invoke('settings_set',{settings:{obsidianVaultPath:vault}});
     const markdown='## Проверка Obsidian\n\n**Важное**\n- [ ] План';
@@ -2375,8 +2627,14 @@ async function quit(client) {
     await main.invoke('note');
     await waitFor(main,'!!document.querySelector("[data-note-export]")','Obsidian export button');
     await waitFor(main,'!!document.querySelector("[data-note-editor]")','Lazy rich editor');
-    const editorResources=await loadedAssets();
-    assert(editorResources.some(name=>name.includes('vendor-editor-')),JSON.stringify(editorResources));
+    const editorStable=await main.evaluate(`(()=>{
+      const editor=document.querySelector('[data-note-editor] [contenteditable=true], [data-note-editor][contenteditable=true]');
+      if(!editor)return false;
+      for(let i=0;i<5;i++)editor.click();
+      return editor.isConnected&&getComputedStyle(editor).backgroundColor!=='';
+    })()`);
+    assert(editorStable,'The lazy editor renders a stable editing surface across repeated clicks');
+    await waitFor(main,'document.activeElement?.matches("[data-note-editor]")','Notes opens with editing focus');
     await main.evaluate('document.querySelector("[data-note-export]").click()');
     const folder=path.join(vault,'Woods Island');
     for(let i=0;i<100;i++){if((await fs.readdir(folder).catch(()=>[])).length)break;await pause(100);}
@@ -2390,8 +2648,87 @@ async function quit(client) {
     assert(hit,'Clear note must be inside the editor column with an unobstructed hit area');
     await main.evaluate('document.querySelector("[data-note-clear]").click()');
     await waitFor(main,'window.__TAURI_INTERNALS__.invoke("note_get").then(value=>value==="")','Cleared note persisted');
+    await main.evaluate('document.querySelector("[data-note-editor]").focus()');
+    await main.command('Input.insertText',{text:'Woods focus fixture'});
+    await waitFor(main,'window.__TAURI_INTERNALS__.invoke("note_get").then(value=>value.includes("Woods focus fixture"))','Keyboard text reaches the editor and saves');
     await main.invoke('note_set',{text:markdown});
     return {folder,clearButtonHitArea:true,clearedNotePersisted:true};
+  });
+  await check('Character gallery mounts only visible previews and compact seasonal art uses the native pill',async()=>{
+    const prior=await main.invoke('settings_get');let settings;
+    try{
+      await main.invoke('open_settings',{section:'character'});
+      settings=await attach((await pagesReady(page=>page.url.endsWith('/settings.html'))).find(page=>page.url.endsWith('/settings.html')));
+      await waitFor(settings,'document.querySelectorAll("[data-gallery-preview] [data-character]").length > 0','Visible gallery previews');
+      const previews=await settings.evaluate('({cards:document.querySelectorAll("[data-gallery-preview]").length,mounted:document.querySelectorAll("[data-gallery-preview] [data-character]").length})');
+      assert(previews.cards>20&&previews.mounted<previews.cards,JSON.stringify(previews));
+      await main.invoke('plugin:window|close',{label:'settings'});
+      await waitForWindowClosed('/settings.html');
+      await main.evaluate('import("/assets/runtime-debug.js").then(({ot})=>ot.setState({expanded:false,palette:false,peek:null,queue:[]}))');
+      for(const id of ['fox','pumpkin']){
+        await main.invoke('settings_set',{settings:{moduleMedia:false,character:id,characterMusic:id,liquidWith:false,style:'capsule',autoHide:false}});
+        await waitFor(main,`!!document.querySelector('[data-island] svg[data-character="${id}"]')`,'Native compact art for '+id);
+        await pause(300);
+        const shot=await main.command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(directory,'compact-'+id+'.png'),Buffer.from(shot.data,'base64'));
+      }
+      return previews;
+    }finally{
+      await main.invoke('plugin:window|close',{label:'settings'}).catch(()=>{});
+      await main.invoke('settings_set',{settings:prior});
+    }
+  });
+  await check('Character tint swatches fit their buttons and the chosen character paints in all compact music modes', async () => {
+    const prior=await main.invoke('settings_get');
+    let settings;
+    const setStore=properties=>main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState(${JSON.stringify(properties)}))`);
+    const music={key:'woods-character-qa',app:'fixture',title:'Тяжелые от копоти',artist:'Woods QA',playing:true,durationMs:120000,positionMs:9000,canSeek:true};
+    try{
+      await main.invoke('settings_set',{settings:{moduleMedia:true,character:'eyes',characterMusic:'eyes',characterTint:'',
+        liquidWith:true,style:'capsule',scale:125,theme:'dark',snow:'on',snowCap:true,garland:'wave',autoHide:false,lyrics:true}});
+      await setStore({expanded:false,palette:false,peek:null,queue:[],mediaLive:true,media:music,accent:'rgb(0 0 0)'});
+      const samples=[];
+      for(const mediaPill of ['lyrics','title','normal','player']){
+        await main.invoke('settings_set',{settings:{mediaPill}});
+        await setStore({mediaLive:true,media:music,accent:'rgb(0 0 0)'});
+        const sample=`(()=>{const row=document.querySelector('[data-media-pill="${mediaPill}"]');const eyes=row?.querySelector('svg[data-character="eyes"][data-character-mood="music"]');const ink=eyes?.querySelector('path[stroke-width][d]');if(!ink)return null;
+          const host=row.closest('[data-island]').getBoundingClientRect(),r=eyes.getBoundingClientRect();
+          return {stroke:getComputedStyle(ink).stroke,visible:r.width>0&&r.left>=host.left-2&&r.right<=host.right+2&&r.bottom<=host.bottom+2};})()`;
+        await waitFor(main,`(${sample})?.visible===true`,'Eyes are inside the visible '+mediaPill+' pill');
+        const actual=await main.evaluate(sample);
+        assert.match(actual.stroke,/color\(srgb 0\.[4-9]|rgb\(1[2-9][0-9]/,JSON.stringify(actual));
+        samples.push({mediaPill,...actual});
+        if(mediaPill==='lyrics'){
+          const shot=await main.command('Page.captureScreenshot',{format:'png'});
+          await fs.writeFile(path.join(directory,'eyes-with-dark-album.png'),Buffer.from(shot.data,'base64'));
+        }
+      }
+      for(const [id,selector] of [['pixel','[data-character="pixel"]'],['pumpkin','svg[data-character="pumpkin"]'],['artifact-foldling','[data-bitmap-art]'],['legs','[data-attached-character]']]){
+        await main.invoke('settings_set',{settings:{character:id,characterMusic:'',mediaPill:'lyrics'}});
+        await setStore({mediaLive:true,media:music,accent:'rgb(0 0 0)'});
+        await waitFor(main,`!!document.querySelector(${JSON.stringify('[data-island] '+selector)})`,'Compact character type '+id);
+      }
+      await main.invoke('settings_set',{settings:{character:'eyes',characterMusic:'',mediaPill:'lyrics',language:'ru'}});
+      await main.invoke('open_settings',{section:'character'});
+      settings=await attach((await pagesReady(page=>page.url.endsWith('/settings.html'))).find(page=>page.url.endsWith('/settings.html')));
+      await waitFor(settings,'document.querySelectorAll("[data-character-swatch]").length===7','All tint swatches are visible');
+      const swatches=await settings.evaluate(`[...document.querySelectorAll('[data-character-tint] button')].map(button=>{
+        const s=button.firstElementChild.getBoundingClientRect(), b=button.getBoundingClientRect();
+        return {w:s.width,h:s.height,inside:s.left>b.left&&s.right<b.right&&s.top>b.top&&s.bottom<b.bottom};})`);
+      assert(swatches.every(s=>s.inside&&s.w>=10&&Math.abs(s.w-s.h)<.5),JSON.stringify(swatches));
+      await settings.evaluate(`[...document.querySelectorAll('[data-character-tint] button')].find(button=>button.textContent==='Лаванда').click()`);
+      await waitFor(settings,`[...document.querySelectorAll('[data-character-tint] button[aria-pressed="true"]')].some(button=>button.textContent==='Лаванда')`,'Selected tint is marked');
+      await waitFor(main,`getComputedStyle(document.documentElement).getPropertyValue('--woods-char-filter').includes('220deg')`,'Tint applied to the live pill');
+      await settings.evaluate('document.querySelector("[data-character-tint]").scrollIntoView({block:"center"})');
+      await pause(250);
+      const shot=await settings.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'character-tint-controls.png'),Buffer.from(shot.data,'base64'));
+      return {samples,swatches,appliedLive:true,characterTypes:['vector','pixel','seasonal','bitmap','attached']};
+    }finally{
+      await main.invoke('plugin:window|close',{label:'settings'}).catch(()=>{});
+      await main.invoke('settings_set',{settings:prior});
+      await setStore({media:null,mediaLive:false,accent:null});
+    }
   });
   await check('Reminder named dates, time shifts and weekly choices save through the real native UI',async()=>{
     const prior=await main.invoke('settings_get');const before=await main.invoke('reminders_get');
@@ -2562,6 +2899,21 @@ async function quit(client) {
       await phone.waitForFunction(()=>document.getElementById('connection-title').textContent.includes('Подтверди'));
       const pending=await main.invoke('phone_state');assert(pending.pending);await main.invoke('phone_allow',{id:pending.pending.id});
       await phone.waitForFunction(()=>!document.getElementById('send-text').disabled);
+      const cookies=(await context.cookies(receiver.url)).filter(cookie=>cookie.name==='woods-phone-resume');
+      assert.equal(cookies.length,1,'Approval writes a resumable browser cookie');
+      assert.equal(cookies[0].httpOnly,true);
+      const standalone=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',isMobile:true,hasTouch:true});
+      try{
+        await standalone.addCookies(cookies);
+        const shortcutPage=await standalone.newPage();
+        await shortcutPage.goto(new URL('/phone/app',receiver.url).href);
+        await shortcutPage.waitForFunction(()=>!document.getElementById('send-text').disabled);
+        assert.equal((await main.invoke('phone_state')).pending,null);
+        const origin=new URL(receiver.url).origin;
+        const cookieHeader=cookies.map(cookie=>cookie.name+'='+cookie.value).join('; ');
+        assert.equal((await fetch(origin+'/state',{headers:{Cookie:cookieHeader}})).status,403);
+        assert.equal((await fetch(origin+'/resume',{headers:{Cookie:cookieHeader}})).status,403);
+      }finally{await standalone.close();}
       await main.invoke('phone_send',{paths:[imagePath,notePath]});await phone.locator('#offered strong').filter({hasText:'Снимок Woods.png'}).waitFor();
       for(const width of [320,390,768]){
         await phone.setViewportSize({width,height:844});assert(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -2570,7 +2922,50 @@ async function quit(client) {
       }
       await phone.locator('#text').fill('Проверка нативной страницы Woods');await phone.locator('#send-text').click();await phone.waitForFunction(()=>document.getElementById('text').value==='');
       assert.equal(await fs.readFile(path.join(dataDir,'phone-qa-text.txt'),'utf8'),'Проверка нативной страницы Woods');assert.deepEqual(exceptions,[]);
-      return {actualNativeHttpPage:true,actualPngPreview:true,actualMarkdownFile:true,renderedQrPixels:94,phoneWidths:[320,390,768],desktopApproval:true,textReachedIsolatedNativeSink:true,exceptions,realAndroid:'pending'};
+      const oldTicket=await phone.evaluate(()=>localStorage.getItem('woods-phone-capability:'+location.host));
+      assert(oldTicket);
+      const origin=new URL(receiver.url).origin;
+      const appUrl=new URL('/phone/app',origin).href;
+      const deniedResponse=async ticket=>(await fetch(origin+'/state',{headers:{Authorization:'Bearer '+ticket}})).status;
+      await phone.close();
+      await main.invoke('phone_stop');
+      const restarted=await main.invoke('phone_start');
+      assert(restarted.running&&restarted.remembered&&!restarted.connected);
+      assert.equal(new URL(restarted.url).origin,origin);
+      await waitFor(main,'!!document.querySelector("[data-phone-remembered]")&&!document.querySelector("[data-phone-qr]")','Shelf waits for the known phone without replacing its link');
+      const waitingShot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'phone-remembered-wait.png'),Buffer.from(waitingShot.data,'base64'));
+      assert.equal(await deniedResponse(oldTicket),403);
+      const installed=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',isMobile:true,hasTouch:true});
+      try{
+        await installed.addCookies(cookies);
+        await installed.addInitScript(key=>{if(!sessionStorage.getItem('qa-ticket-checked')){localStorage.setItem('woods-phone-capability:'+location.host,key);sessionStorage.setItem('qa-ticket-checked','1');}},oldTicket);
+        const reopened=await installed.newPage();
+        await reopened.goto(appUrl);
+        await waitFor(main,'!!document.querySelector("[data-phone-allow]")','Installed app reappears as a desktop approval request');
+        const requestShot=await main.command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(directory,'phone-remembered-approval.png'),Buffer.from(requestShot.data,'base64'));
+        const firstRequest=(await main.invoke('phone_state')).pending;
+        assert.equal(firstRequest.device,'Android');
+        const pendingTicket=await reopened.evaluate(()=>localStorage.getItem('woods-phone-capability:'+location.host));
+        assert(pendingTicket&&pendingTicket!==oldTicket);
+        assert.equal(await deniedResponse(pendingTicket),403);
+        await main.invoke('phone_deny',{id:firstRequest.id});
+        await reopened.waitForFunction(()=>!localStorage.getItem('woods-phone-capability:'+location.host));
+        await pause(2200);
+        assert.equal((await main.invoke('phone_state')).pending,null,'A denial must not start an automatic loop');
+        await reopened.reload();
+        await waitFor(main,'!!document.querySelector("[data-phone-allow]")','Opening the known PWA again requests approval');
+        const nextRequest=(await main.invoke('phone_state')).pending;
+        assert(nextRequest&&nextRequest.id!==firstRequest.id);
+        await main.invoke('phone_allow',{id:nextRequest.id});
+        await reopened.waitForFunction(()=>!document.getElementById('send-text').disabled);
+        const newTicket=await reopened.evaluate(()=>localStorage.getItem('woods-phone-capability:'+location.host));
+        assert(newTicket&&newTicket!==oldTicket&&newTicket!==pendingTicket);
+        assert.equal(await deniedResponse(oldTicket),403);
+        assert.equal(await deniedResponse(newTicket),200);
+      }finally{await installed.close();}
+      return {actualNativeHttpPage:true,actualPngPreview:true,actualMarkdownFile:true,renderedQrPixels:94,phoneWidths:[320,390,768],desktopApproval:true,cookieOnlyStandaloneResume:true,knownDeviceReconnectAfterDesktopStop:true,sameOrigin:true,oldTicketRevoked:true,pendingTicketDenied:true,rejectionDoesNotLoop:true,explicitAuthRequiredForActions:true,textReachedIsolatedNativeSink:true,exceptions,realIos:'pending'};
     }finally{await browser?.close();await main.invoke('phone_stop');for(const item of await main.invoke('shelf_list'))if(!shelfBefore.some(previous=>previous.id===item.id))await main.invoke('shelf_remove',{id:item.id});await main.invoke('settings_set',{settings:prior});await main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.setState({expanded:false,tab:'home',peek:null,queue:[]});})()`);}
   });
   await check('Phone transfer uses desktop approval and the real isolated local HTTP server',async()=>{
@@ -2579,12 +2974,24 @@ async function quit(client) {
     assert.equal(await main.evaluate('!!document.querySelector("[data-phone-open]")'),true);
     let states=0;
     const evidence=await verifyPhoneTransport({directory,profile:dataDir,invoke:async(command,args)=>{
-      const result=await main.invoke(command,args);
+      let result=await main.invoke(command,args);
       if(command==='phone_state' || command==='phone_start' || command==='phone_stop' || command==='phone_allow') {
         await waitFor(main,`(async()=>{const {ot}=await import('/assets/runtime-debug.js');const s=ot.getState().phone;return !!s&&s.running===${result.running}&&s.connected===${result.connected}&&s.pending?.id===${JSON.stringify(result.pending?.id)};})()`,'Phone state delivered to real UI');
         states++;
       }
       if(command==='phone_start'){
+        if(result.remembered&&await main.evaluate('!!document.querySelector("[data-phone-remembered]")')){
+          await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>{
+            const firstUrl=ot.getState().phone.url;
+            return new Promise(resolve=>{
+              const unsubscribe=ot.subscribe(state=>{
+                if(state.phone?.url&&state.phone.url!==firstUrl){unsubscribe();resolve();}
+              });
+              document.querySelector('[data-phone-renew]').click();
+            });
+          })`);
+          result=await main.invoke('phone_state');
+        }
         await waitFor(main,'!!document.querySelector("[data-phone-qr] img")','Phone QR code generated');
         await waitFor(main,'(document.querySelector("[data-phone-panel]")?.getBoundingClientRect().height ?? 0) >= 240','Phone panel expanded');
         const source=await main.evaluate('document.querySelector("[data-phone-qr] img").src');
@@ -2733,6 +3140,480 @@ async function quit(client) {
     await write(350);await waitFor(main,`window.__woodsEvents['downloads:update'].some(a=>a.some(d=>d.id==='steam:42'&&d.size===350))`,'Steam resumed transfer');
     await write(500);await waitFor(main,`window.__woodsEvents['downloads:done'].some(d=>d.id==='steam:42')`,'Steam completion');
     return {progress:true,speed:true,completion:true,setting:true};
+  });
+  await check('Woods 1.4.4 snow cap fits the pill and keeps the garland colors visible', async () => {
+    const prior=await main.invoke('settings_get');
+    const samples=[];
+    const measure=client=>client.evaluate(`(()=>{
+      const pill=document.querySelector('[data-island]:has([data-snow-cap])');
+      const snow=pill.querySelector('[data-snow-cap]'),svg=snow.ownerSVGElement,canvas=pill.querySelector('canvas[data-garland]');
+      const box=snow.getBBox(),pillBounds=pill.getBoundingClientRect(),span=svg.getBoundingClientRect().width/pillBounds.width;
+      let color=0,trail=0,exposedWire=0;
+      if(canvas){
+        const view=canvas.width/parseFloat(canvas.style.width);
+        const colors=canvas.getContext('2d').getImageData(0,0,canvas.width,Math.ceil(20*view)).data;
+        for(let i=0;i<colors.length;i+=4)if(colors[i+3]>32&&Math.max(colors[i],colors[i+1],colors[i+2])-Math.min(colors[i],colors[i+1],colors[i+2])>28)color++;
+        const canvasStart=-parseFloat(canvas.style.left),canvasTop=-parseFloat(canvas.style.top);
+        for(let y=Math.floor((canvasTop+4)*view);y<Math.ceil((canvasTop+7)*view);y++){
+          for(let x=Math.floor((canvasStart+Number(svg.getAttribute('width'))*.22)*view);x<Math.ceil((canvasStart+Number(svg.getAttribute('width'))*.78)*view);x++){
+            const i=(y*canvas.width+x)*4;
+            if(colors[i+3]>100&&colors[i]<55&&colors[i+1]>=55&&colors[i+1]<100&&colors[i+2]<65)exposedWire++;
+          }
+        }
+        const canvasBox=canvas.getBoundingClientRect();
+        const first=Math.ceil((pillBounds.bottom-canvasBox.top+55*canvasBox.width/parseFloat(canvas.style.width))*canvas.height/canvasBox.height);
+        if(first<canvas.height){
+          const remaining=canvas.getContext('2d').getImageData(0,first,canvas.width,canvas.height-first).data;
+          for(let i=3;i<remaining.length;i+=4)if(remaining[i]>5)trail++;
+        }
+      }
+      return {span,width:box.width,pillWidth:pillBounds.width,x:box.x,height:box.height,y:box.y,d:snow.getAttribute('d'),snowLayer:Number(getComputedStyle(svg).zIndex),lightLayer:canvas?Number(getComputedStyle(canvas).zIndex):null,color,trail,exposedWire};
+    })()`);
+    const validate = async (client,label,lights) => {
+      await waitFor(client,'!!document.querySelector("[data-snow-cap][d]")',label);
+      await pause(500);
+      let value=await measure(client);
+      let stable=false;
+      for(let attempt=0;attempt<7;attempt++){
+        await pause(220);
+        const next=await measure(client);
+        stable=next.d===value.d;
+        value=next;
+        if(stable)break;
+      }
+      assert(Math.abs(1-value.span)<.015, label+' snow viewport follows the pill');
+      assert(value.height>12&&value.height<46&&value.x>=-2&&value.x<=0&&value.y>=-5, label+' bounded snow shoulders');
+      assert(value.x+value.width>=value.pillWidth-1, label+' covers the full crown to the right edge');
+      if(lights){
+        assert(value.lightLayer>value.snowLayer&&value.color>20,label+' colored lights above the snow');
+        assert.equal(value.exposedWire,0,label+' the crown hides the green wire between lamps');
+        assert.equal(value.trail,0,label+' no stale garland below the settled pill');
+      }
+      assert(stable,label+' steady snow geometry after the pill finishes resizing');
+      const shot=await client.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,`woods-snow-${label}.png`),Buffer.from(shot.data,'base64'));
+      const {d,...metrics}=value;
+      samples.push({label,...metrics});
+    };
+    try {
+      await main.invoke('settings_set',{settings:{style:'capsule',theme:'dark',positionMode:'top',snow:'on',snowFall:false,snowCap:true,garland:'wave',reducedMotion:'full',scale:100,autoHide:false}});
+      const open=expanded=>main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.setState({expanded:${expanded},palette:false,peek:null,pinned:false,tall:false,tab:'home'});})()`);
+      await open(false);await validate(main,'capsule',true);
+      await open(true);await validate(main,'expanded',true);
+      await open(false);await main.invoke('settings_set',{settings:{positionMode:'bottom'}});await validate(main,'bottom',true);
+      await main.invoke('settings_set',{settings:{garland:'music',positionMode:'top'}});await validate(main,'music',true);
+      await main.invoke('settings_set',{settings:{garland:'off',positionMode:'top'}});await validate(main,'snow-only',false);
+      await main.invoke('settings_set',{settings:{garland:'blink',theme:'light'}});
+      await main.invoke('open_settings',{section:'holidays'});
+      const pages=await pagesReady(page=>page.url.endsWith('/settings.html'));
+      const preview=await attach(pages.find(page=>page.url.endsWith('/settings.html')));
+      await validate(preview,'preview-light',true);
+      return samples;
+    } finally {
+      await main.invoke('settings_set',{settings:prior});
+      await main.invoke('plugin:window|close',{label:'settings'}).catch(()=>{});
+      await waitForWindowClosed('/settings.html');
+    }
+  });
+  await check('Woods 1.4.4 position modes keep the pill inside the native work area', async () => {
+    const previous = await main.invoke('settings_get');
+    const monitor = (await main.invoke('monitors_list')).find(item => item.primary);
+    assert(monitor);
+    await main.evaluate('(async()=>{const {ot}=await import("/assets/runtime-debug.js");ot.setState({expanded:false,palette:false,peek:null,pinned:false,tall:false});})()');
+    const samples = [];
+    try {
+      await main.invoke('settings_set',{settings:{monitor:monitor.name,monitorFollowCursor:false,fullscreenMoveToOtherMonitor:false,allMonitors:false,autoHide:false,scale:100,offsetX:0,snow:'on',garland:'wave',reducedMotion:'full',style:'capsule',character:'liquid',moduleMedia:false}});
+      for(const positionMode of ['top','auto','taskbar','bottom','top']){
+        await main.invoke('settings_set',{settings:{positionMode}});
+        await pause(900);
+        const native=await main.invoke('window_diagnostics');
+        assert(native.bounds,positionMode+' lost its native hitbox');
+        const [left,top,right,bottom]=native.bounds;
+        assert(right>left&&bottom>top,positionMode+' has an empty hitbox');
+        assert(native.top+top>=monitor.top-1,positionMode+' is above the monitor');
+        assert(native.top+bottom<=monitor.top+monitor.height-1,positionMode+' is below the monitor');
+        assert(await main.evaluate('!!document.querySelector("[data-holiday-effects]")'),positionMode+' lost seasonal effects');
+        if (positionMode==='bottom') {
+          await main.evaluate(`(()=>{const r=document.querySelector('[data-island]').getBoundingClientRect();window.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width/2,clientY:r.top-24}));})()`);
+          await waitFor(main,`parseFloat(document.querySelector('[data-island-shell]').style.getPropertyValue('--wi-bottom-pull')) < -2`,'Bottom island follows the pointer from above');
+          assert(await main.evaluate('!!document.querySelector("[data-island] [data-holiday-effects]")'));
+          await main.evaluate("window.dispatchEvent(new MouseEvent('mousemove',{clientX:0,clientY:0}))");
+        }
+        samples.push({positionMode,anchor:await main.invoke('resolved_position_mode'),top:native.top+top,bottom:native.top+bottom});
+      }
+      assert(samples[3].top>samples[0].top+200,'Bottom should move under the title bar area');
+      assert(Math.abs(samples[0].top-samples[4].top)<=2,'Returning to Top must restore the original anchor');
+      return samples;
+    } finally {
+      const keys=['monitor','monitorFollowCursor','fullscreenMoveToOtherMonitor','allMonitors','autoHide','scale','offsetX','snow','garland','positionMode','reducedMotion','style','character','moduleMedia'];
+      await main.invoke('settings_set',{settings:Object.fromEntries(keys.filter(key=>key in previous).map(key=>[key,previous[key]]))});
+    }
+  });
+  await check('Island motion samples opening, tabs and folding with winter effects', async () => {
+    const prior=await main.invoke('settings_get');
+    const observeOnly=process.env.WOODS_QA_MOTION_OBSERVE==='1';
+    const monitor=(await main.invoke('monitors_list')).find(item=>item.primary);
+    const common={monitor:monitor.name,monitorFollowCursor:false,allMonitors:false,autoHide:false,
+      offsetX:0,scale:100,snow:'on',garland:'wave',reducedMotion:'full',character:'liquid',
+      moduleMedia:false,openOnHover:false,underTaskbar:false};
+    const reset=()=>main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({
+      expanded:false,palette:false,tab:'home',peek:null,queue:[],pinned:false,tall:false,holdOpen:false,chatService:'island'
+    }))`);
+    const settle=async ()=>{
+      const d=await main.invoke('window_diagnostics');
+      assert(d.bounds);
+      const layout=await main.evaluate(`(()=>{const node=document.querySelector('[data-island-layout]');
+        return {viewport:innerHeight,height:node.getBoundingClientRect().height,
+          baseHeight:document.documentElement.dataset.layoutViewportHeight,mode:node.dataset.islandLayout};
+      })()`);
+      return {top:d.top+d.bounds[1],bottom:d.top+d.bounds[3],height:d.bounds[3]-d.bounds[1],y:d.top,
+        nativeHeight:d.height,baseCanvas:d.baseCanvas,overscan:d.canvasOverscan,layout};
+    };
+    const sample=action=>main.evaluate(`(async()=>{
+      const {ot}=await import('/assets/runtime-debug.js');
+      const action=${JSON.stringify(action)};
+      return new Promise(resolve=>{
+        const frames=[];
+        const start=performance.now();
+        const record=now=>{
+          const pill=document.querySelector('[data-island]');
+          const r=pill.getBoundingClientRect();
+          frames.push({t:now,w:r.width,h:r.height,top:r.top,bottom:r.bottom});
+          if(frames.length===1){
+            if(action==='open')ot.getState().open('click','home');
+            else if(action==='close')ot.getState().close();
+            else ot.setState({tab:action});
+          }
+          if(now-start<750)requestAnimationFrame(record);else resolve(frames);
+        };
+        requestAnimationFrame(record);
+      });
+    })()`);
+    const summarize=frames=>{
+      const gaps=frames.slice(1).map((frame,i)=>frame.t-frames[i].t).sort((a,b)=>a-b);
+      const round=n=>Math.round(n*100)/100;
+      return {frames:frames.length,p95Ms:round(gaps[Math.floor((gaps.length-1)*.95)]),
+        worstMs:round(gaps.at(-1)),gapsOver50Ms:gaps.filter(n=>n>50).length,
+        firstHeight:round(frames[0].h),finalHeight:round(frames.at(-1).h)};
+    };
+    const modes=[];
+    try{
+      await reset();
+      for(const positionMode of ['top','bottom'])for(const style of ['capsule','notch']){
+        await main.invoke('settings_set',{settings:{...common,positionMode,style}});
+        await pause(850);
+        const before=await settle();
+        await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-compact.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        const transitions={};
+        for(const action of ['open','clipboard','calendar','notes','chat','controls','close']){
+          const frames=await sample(action);
+          if(!observeOnly){
+            assert(frames.length>=12,`${positionMode}/${style}/${action} cannot sustain frame callbacks`);
+            if(action==='open')assert(frames.at(-1).h>frames[0].h+100,`${positionMode}/${style} failed to expand`);
+            if(action==='close')assert(frames.at(-1).h<frames[0].h-100,`${positionMode}/${style} failed to fold`);
+          }
+          transitions[action]={...summarize(frames),geometry:await settle()};
+          if(action==='open') await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-expanded.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        const after=await settle();
+        const edge=positionMode==='bottom'?'bottom':'top';
+        const returnDelta=after[edge]-before[edge];
+        const expansionDelta=transitions.open.geometry[edge]-before[edge];
+        modes.push({positionMode,style,before,after,edge,returnDelta,expansionDelta,transitions});
+        if(!observeOnly){
+          assert(Math.abs(returnDelta)<=2,JSON.stringify(modes.at(-1)));
+          assert(Math.abs(expansionDelta)<=2,JSON.stringify(modes.at(-1)));
+          assert(await main.evaluate('!!document.querySelector("[data-holiday-effects]")'));
+        }
+      }
+      return {source:'WebView2 requestAnimationFrame',observeOnly,modes};
+    }finally{await reset();await main.invoke('settings_set',{settings:prior});}
+  });
+  await check('Island mirror displays the genuine compact frame and returns to its live HWND', async () => {
+    if(process.env.WOODS_QA_MIRROR_FRAME!=='1')return {skipped:true,reason:'The passive mirror QA flag is required'};
+    const prior=await main.invoke('settings_get');
+    const monitors=await main.invoke('monitors_list');
+    const primary=monitors.find(item=>item.primary);
+    const secondary=monitors.find(item=>!item.primary);
+    const evaluate=action=>main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>{${action}})`);
+    const windows=async()=> {
+      const script=`Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class WoodsQaMirrors {
+ [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+ public class Info { public string title {get;set;} public Rect rect {get;set;} }
+ public delegate bool Callback(IntPtr hwnd, IntPtr data);
+ [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+ [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+ public static Info[] Read(uint pid) {
+  SetThreadDpiAwarenessContext(new IntPtr(-4));
+  var matches=new List<Info>();
+  EnumWindows((hwnd,data)=>{uint owner;GetWindowThreadProcessId(hwnd,out owner);var title=new StringBuilder(256);
+    if(owner==pid && IsWindowVisible(hwnd) && GetWindowText(hwnd,title,256)>0 && title.ToString().StartsWith("Woods Island Mirror")){
+      Rect rect; if (GetWindowRect(hwnd,out rect)) matches.Add(new Info{title=title.ToString(),rect=rect});
+    }return true;},IntPtr.Zero);
+  return matches.ToArray();
+ }
+}
+'@
+ConvertTo-Json -InputObject @([WoodsQaMirrors]::Read(${proc.pid})) -Depth 4 -Compress`;
+      const result = spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true});
+      assert.equal(result.status,0,result.stderr);
+      return JSON.parse(result.stdout.trim());
+    };
+    const assertMirror=async (title,target)=>{
+      const visible=await windows();
+      const onTarget=visible.filter(item=>item.rect.left>=target.left&&item.rect.right<=target.left+target.width);
+      assert.equal(onTarget.length,1,JSON.stringify(visible));
+      const [match]=onTarget;
+      assert.equal(match.title,title);
+      assert(match.rect.right>match.rect.left&&match.rect.bottom>match.rect.top,JSON.stringify(match));
+      return match.rect;
+    };
+    const testCases=[];
+    try{
+      await evaluate("ot.setState({expanded:false,tab:'home',peek:null,queue:[],tall:false,holdOpen:false})");
+      const layouts=[{source:primary,target:secondary,positionMode:'top',scale:100,character:'liquid'}];
+      if(secondary){
+        layouts.push({source:secondary,target:primary,positionMode:'top',scale:125,character:'pumpkin'},
+          {source:primary,target:secondary,positionMode:'top',scale:125,character:'pumpkin'});
+      }
+      layouts.push({source:secondary||primary,target:secondary?primary:null,positionMode:'bottom',scale:125,character:'pumpkin'});
+      const compareLegacy=process.env.WOODS_QA_COMPARE_LEGACY_CLIP==='1';
+      const cases=compareLegacy&&secondary ? layouts.filter(item=>item.source===secondary&&item.positionMode==='top') : layouts;
+      for(const {source,target,positionMode,scale,character} of cases){
+        await main.invoke('settings_set',{settings:{allMonitors:!!target,monitor:source.name,monitorFollowCursor:false,positionMode,
+          captureVisible:true,snow:'on',snowCap:true,garland:'wave',reducedMotion:'full',style:'capsule',
+          scale,character,liquidWith:false,autoHide:false,showClock:true,clockSeconds:true,layoutInPill:true,moduleMedia:false}});
+        await evaluate("ot.setState({layoutCode:'RU'})");
+        await pause(1600);
+        if(scale===125&&source===secondary&&positionMode==='top'){
+          const foldedSource=await main.invoke('window_diagnostics');
+          const shot=await main.command('Page.captureScreenshot',{format:'png'});
+          const image=rgbaPng(Buffer.from(shot.data,'base64'));
+          const [left,top,right,bottom]=foldedSource.bounds;
+          const midY=Math.round((top+bottom)/2*image.height/foldedSource.height);
+          const xAt=fraction=>Math.round((left+(right-left)*fraction)*image.width/foldedSource.width);
+          assert(image.pixels[(midY*image.width+xAt(.125))*4+3]>32&&image.pixels[(midY*image.width+xAt(.875))*4+3]>32,
+            'The painted pumpkin and seconds clock have a body on both sides');
+          await fs.writeFile(path.join(directory,'secondary-source-pumpkin-125.png'),Buffer.from(shot.data,'base64'));
+          if(compareLegacy){
+            const [x,y,x2,y2]=foldedSource.visualBounds;
+            const factor=foldedSource.pageFactor;
+            const oldShot=await main.command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,
+              clip:{x:x/factor,y:y/factor,width:(x2-x)/factor,height:(y2-y)/factor,scale:1}});
+            const oldPixels=rgbaPng(Buffer.from(oldShot.data,'base64'));
+            const painted=(bitmap,y,left,right)=>{
+              const columns=[];
+              for(let x=left;x<right;x++)if(bitmap.pixels[(y*bitmap.width+x)*4+3]>=128)columns.push(x-left);
+              return [columns[0],columns.at(-1)];
+            };
+            const liveSpan=painted(image,midY,Math.round(x*image.width/foldedSource.width),Math.round(x2*image.width/foldedSource.width));
+            const oldSpan=painted(oldPixels,Math.round(((top+bottom)/2-y)*oldPixels.height/(y2-y)),0,oldPixels.width);
+            await fs.writeFile(path.join(directory,'secondary-legacy-clip-125.png'),Buffer.from(oldShot.data,'base64'));
+            const details={factor,legacyWidth:oldPixels.width,legacyHeight:oldPixels.height,liveSpan,oldSpan};
+            await fs.writeFile(path.join(directory,'secondary-legacy-clip-125.json'),JSON.stringify(details));
+            return details;
+          }
+        }
+        const condition="window.__TAURI_INTERNALS__.invoke('window_diagnostics').then(({mirrorFrame:f,visualBounds:b})=>f?.opaque>0&&f?.transparent>0&&Math.abs(f.width-(b[2]-b[0]))<=1&&Math.abs(f.height-(b[3]-b[1]))<=1)";
+        try{await waitFor(main,condition,'Real compact frame with both opaque content and transparent edges');}
+        catch(error){throw new Error(error.message+' '+JSON.stringify(await main.invoke('window_diagnostics')));}
+        const foldedSource=await main.invoke('window_diagnostics');
+        const compact=foldedSource.mirrorFrame;
+        assert(foldedSource.left>=source.left&&foldedSource.left+foldedSource.width<=source.left+source.width,JSON.stringify(foldedSource));
+        const live=target?await assertMirror('Woods Island Mirror',target):null;
+        await evaluate("ot.getState().open('click','home')");
+        await pause(680);
+        const expanded=(await main.invoke('window_diagnostics')).mirrorFrame;
+        assert.deepEqual(expanded,compact,'Opening cannot replace the genuine compact frame with the expanded WebView');
+        const frozen=target?await assertMirror('Woods Island Mirror Snapshot',target):null;
+        if(live) assert.deepEqual(frozen,live,'Secondary pill keeps its compact slot while the primary opens');
+        await evaluate("ot.getState().close()");
+        await pause(1150);
+        const folded=target?await assertMirror('Woods Island Mirror',target):null;
+        if(live) assert(Math.abs(folded.bottom-live.bottom)<=2&&Math.abs(folded.left-live.left)<=2,JSON.stringify({live,folded}));
+        testCases.push({source:source.name,target:target?.name,positionMode,scale,character,compact,expanded,live,frozen,folded});
+      }
+      const primaryWebViews=(await pagesReady()).filter(page=>page.url==='http://tauri.localhost/').length;
+      assert.equal(primaryWebViews,1,'Only the interactive island uses a WebView');
+      return {physicalMonitorCount:monitors.length,testCases,primaryWebViews};
+    }finally{await evaluate("ot.getState().close()");await main.invoke('settings_set',{settings:prior});}
+  });
+  await check('Woods 1.4.4 native media bridge paints the next artwork and isolates Sefirah', async () => {
+    const prior = await main.invoke('settings_get');
+    const yandex = 'ru.yandex.desktop.music.mod.connector';
+    const phone = 'sefirah.phone.media';
+    const artwork = async name => 'data:image/png;base64,'+(await fs.readFile(path.join(root,'src-tauri','icons',name))).toString('base64');
+    const album = await artwork('32x32.png');
+    const nextAlbum = await artwork('64x64.png');
+    const send = (route, track) => fetch(`http://127.0.0.1:${musicPort}${route}`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({artist:'Fixture',duration:120000,progress:1000,isPlaying:true,...track}),
+    });
+    await assertQaMusicBridge();
+    let current = {trackId:'woods-a',title:'Woods Track A',coverUrl:album};
+    const sendYandex = () => send('/track',current);
+    const keepAlive = setInterval(() => {void sendYandex().catch(()=>{});},700);
+    try {
+      await main.invoke('settings_set',{settings:{moduleMedia:true,mediaHidden:[],mediaPill:'title',sefirahBridge:true}});
+      assert((await sendYandex()).ok);
+      await main.invoke('media_pick',{id:yandex});
+      await waitFor(main,'document.querySelector("[data-island]")?.textContent.includes("Woods Track A")','First track in pill');
+      current = {trackId:'woods-b',title:'Woods Track B'};
+      assert((await sendYandex()).ok);
+      await waitFor(main,'document.querySelector("[data-island]")?.textContent.includes("Woods Track B")','Next track in pill');
+      current = {...current,coverUrl:nextAlbum};
+      assert((await sendYandex()).ok);
+      await waitFor(main,`(async()=>{const state=(await import('/assets/runtime-debug.js')).ot.getState();return state.media?.title==='Woods Track B'&&state.cover===${JSON.stringify(nextAlbum)}&&[...document.querySelectorAll('[data-island] img')].some(img=>img.complete&&img.naturalWidth>0&&img.src===${JSON.stringify(nextAlbum)});})()`,'Late second artwork painted');
+      assert((await send('/sefirah',{trackId:'phone',title:'Android fixture'})).ok);
+      const sources = await main.invoke('media_sources');
+      assert(sources.some(source=>source.id===phone));
+      assert(sources.some(source=>source.id===yandex));
+      await main.invoke('settings_set',{settings:{sefirahBridge:false}});
+      assert.equal((await send('/sefirah',{trackId:'phone',title:'Android fixture'})).status,404);
+      return {bothTracksRendered:true,lateArtworkPainted:true,sefirahSeparate:true,settingRespected:true};
+    } finally {
+      clearInterval(keepAlive);
+      await main.invoke('media_pick',{id:null});
+      await main.invoke('settings_set',{settings:{moduleMedia:prior.moduleMedia,mediaHidden:prior.mediaHidden,mediaPill:prior.mediaPill,sefirahBridge:prior.sefirahBridge}});
+    }
+  });
+  await check('Woods 1.4.4 calendar, capture history and sample plugin use the native runtime', async () => {
+    const panel = tab => main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.setState({expanded:true,tab:${JSON.stringify(tab)}});})()`);
+    const previous = await main.invoke('settings_get');
+    const when = Date.now() + 3 * 60_000;
+    await panel('calendar');
+    await waitFor(main, '!!document.querySelector("[data-calendar-panel]")', 'Calendar in its own tab');
+    await main.evaluate('document.querySelector("[data-calendar-year]").click()');
+    const targetYear=new Date().getFullYear()+1;
+    await main.evaluate(`document.querySelector('[data-calendar-choice="${targetYear}"]').click()`);
+    await main.evaluate(`document.querySelector('[data-calendar-choice="2"]').click()`);
+    await waitFor(main,`!!document.querySelector('[data-calendar-day="${targetYear}-03-01"]')`,'Quick year and month navigation');
+    await main.evaluate('document.querySelector("[data-calendar-today]").click()');
+    const local = await main.invoke('calendar_upsert', { event:{title:'Acceptance local',startMs:when,endMs:when+3_600_000} });
+    const entry = local.find(row => row.title === 'Acceptance local');
+    assert(entry);
+    await waitFor(main, 'document.querySelector("[data-calendar-panel]")?.textContent.includes("Acceptance local")', 'Live calendar update');
+    const feed = require('node:http').createServer((_, response) => {
+      const utc = new Date(when).toISOString().replace(/[-:]|\.\d{3}/g,'');
+      response.end(['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:woods-qa','SUMMARY:Acceptance feed','DTSTART:'+utc,'END:VEVENT','END:VCALENDAR'].join('\r\n'));
+    });
+    await new Promise((resolve,reject)=>{feed.once('error',reject);feed.listen(0,'127.0.0.1',resolve);});
+    try {
+      await main.invoke('settings_set',{settings:{calendarFeeds:[`http://127.0.0.1:${feed.address().port}/calendar.ics`]}});
+      assert((await main.invoke('calendar_sync')).some(row => row.title === 'Acceptance feed' && row.source === 'iCal'));
+      await waitFor(main, 'document.querySelector("[data-calendar-panel]")?.textContent.includes("Acceptance feed")', 'Synced ICS event');
+      const screenshot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'calendar-agenda.png'),Buffer.from(screenshot.data,'base64'));
+    } finally {
+      await main.invoke('settings_set',{settings:{calendarFeeds:previous.calendarFeeds || []}});
+      await main.invoke('calendar_sync');
+      await main.invoke('calendar_remove',{id:entry.id});
+      await new Promise(resolve => feed.close(resolve));
+    }
+    await panel('home');
+    assert.equal(await main.evaluate('!!document.querySelector("[data-home] [data-recent-captures]")'),false);
+    const captures=path.join(dataDir,'Screenshots');
+    await fs.mkdir(captures,{recursive:true});
+    for(const name of ['Capture A.png','Capture B.png','Capture C.png']) {
+      await fs.copyFile(path.join(root,'src-tauri','icons','128x128.png'),path.join(captures,name));
+    }
+    await panel('clipboard');
+    await waitFor(main, '!!document.querySelector("button[aria-pressed=false]")', 'Clipboard sections');
+    await main.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(el=>/^(Снимки|Captures)$/.test(el.textContent.trim())).click()`);
+    await waitFor(main, '!!document.querySelector("[data-recent-captures]")', 'Capture history in Clipboard');
+    await waitFor(main,'document.querySelectorAll(".wi-capture-card img").length>=3','Capture grid thumbnails');
+    const captureLayout=await main.evaluate(`(()=>{
+      const cards=[...document.querySelectorAll('.wi-capture-card')];
+      const top=cards[0].getBoundingClientRect().top;
+      return {columns:cards.filter(card=>Math.abs(card.getBoundingClientRect().top-top)<1).length,actions:document.querySelectorAll('[data-capture-action]').length};
+    })()`);
+    assert(captureLayout.columns>=2);
+    assert.equal(captureLayout.actions,4);
+    const screenshot=await main.command('Page.captureScreenshot',{format:'png'});
+    await fs.writeFile(path.join(directory,'captures-gallery.png'),Buffer.from(screenshot.data,'base64'));
+    await main.invoke('plugins_create_sample');
+    await main.invoke('plugins_create_sample');
+    const plugins = await main.invoke('plugins_list');
+    assert.equal(plugins.filter(row=>row.id==='woods-example').length,1);
+    assert.equal(plugins.find(row=>row.id==='woods-example').commands[0].action,'copy');
+    await panel('home');
+    return {localCalendar:true,quickMonthAndYear:true,icsLoopback:true,clipboardCaptures:true,captureLayout,pluginSampleIdempotent:true};
+  });
+  await check('Capture gallery keeps full previews and keyboard selection with a long history', async () => {
+    const prior=await main.invoke('settings_get');
+    const screenshots=path.join(dataDir,'Screenshots'),recordings=path.join(dataDir,'Recordings');
+    const files=[];
+    const setStore=state=>main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState(${JSON.stringify(state)}))`);
+    const choose=label=>main.evaluate(`[...document.querySelectorAll('[data-recent-captures] [aria-pressed]')].find(x=>x.textContent.trim()===${JSON.stringify(label)}).click()`);
+    try{
+      await fs.mkdir(screenshots,{recursive:true});await fs.mkdir(recordings,{recursive:true});
+      const fixtures=await main.evaluate(`[[640,360],[240,420],[480,280]].map(([w,h],i)=>{
+        const c=document.createElement('canvas');c.width=w;c.height=h;const d=c.getContext('2d');
+        const g=d.createLinearGradient(0,0,w,h);g.addColorStop(0,['#10234d','#23443a','#452636'][i]);g.addColorStop(1,['#386ad0','#60b88c','#bd666a'][i]);
+        d.fillStyle=g;d.fillRect(0,0,w,h);d.fillStyle='#ffffff38';d.fillRect(w*.08,h*.12,w*.84,h*.72);
+        d.fillStyle='#fff';d.fillRect(w*.14,h*.2,w*.4,h*.035);d.fillRect(w*.14,h*.3,w*.28,h*.025);return c.toDataURL().split(',')[1];
+      })`);
+      for(let index=0;index<20;index++){
+        const fixture=path.join(screenshots,`Gallery-${String(index).padStart(2,'0')}.png`);files.push(fixture);
+        await fs.writeFile(fixture,Buffer.from(fixtures[index%3],'base64'));
+        const modified=new Date(Date.now()-120_000-index*6000);
+        await fs.utimes(fixture,modified,modified);
+      }
+      const recording=path.join(recordings,'Gallery recording.mp4');files.push(recording);await fs.writeFile(recording,'isolated QA placeholder');
+      await main.invoke('settings_set',{settings:{scale:125,language:'ru',theme:'dark',style:'capsule',positionMode:'top',autoHide:false,openOnHover:false}});
+      await setStore({expanded:true,tab:'clipboard',captureGallery:false,pinned:true,palette:false,peek:null});
+      await waitFor(main,'[...document.querySelectorAll("button[aria-pressed]")].some(el=>el.textContent.trim()==="Снимки")','Clipboard sections');
+      const shellHeight=()=>main.evaluate('document.querySelector("[data-island]").getBoundingClientRect().height');
+      await pause(800);
+      const historyHeight=await shellHeight();
+      await main.evaluate('[...document.querySelectorAll("button[aria-pressed]")].find(el=>el.textContent.trim()==="Снимки").click()');
+      await waitFor(main,'document.querySelectorAll(".wi-capture-card").length>=21','Full capture history');
+      await choose('Скриншоты');
+      await waitFor(main,'document.querySelector(".wi-capture-detail-preview img")?.naturalWidth>0','Selected screenshot is decoded');
+      await pause(650);
+      const measure=()=>main.evaluate(`(()=>{
+        const gallery=document.querySelector('.wi-capture-grid'),cards=[...gallery.children],tile=cards[0].querySelector('.wi-capture-thumb');
+        const preview=document.querySelector('[data-capture-preview]'),image=preview.querySelector('img');
+        const r=tile.getBoundingClientRect(),p=preview.getBoundingClientRect();
+        const bounds=document.querySelector('.wi-capture-workspace').getBoundingClientRect();
+        const actions=[...document.querySelectorAll('[data-capture-action]')].every(el=>{const b=el.getBoundingClientRect();return b.bottom<=bounds.bottom+1&&b.right<=bounds.right+1;});
+        return {count:cards.length,scroll:gallery.scrollHeight-gallery.clientHeight,tileHeight:r.height,ratio:r.width/r.height,previewHeight:p.height,
+          contain:getComputedStyle(image).objectFit,actions};
+      })()`);
+      const samples=[];
+      for(const [scale,theme] of [[125,'dark'],[100,'light'],[150,'dark']]){
+        await main.invoke('settings_set',{settings:{scale,theme}});await pause(700);
+        const layout=await measure();samples.push({scale,theme,...layout});
+        assert(layout.count>=20&&layout.scroll>300&&layout.tileHeight>=60&&Math.abs(layout.ratio-16/9)<.05
+          &&layout.previewHeight>=100&&layout.contain==='contain'&&layout.actions,JSON.stringify(layout));
+      }
+      assert(await shellHeight()>=historyHeight+75,'Capture workspace expands beyond Clipboard History');
+      await main.evaluate('document.querySelector(".wi-capture-card[aria-pressed=true]").focus()');
+      await main.command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+      await main.command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+      await waitFor(main,'document.activeElement?.matches(".wi-capture-card[aria-pressed=true]")&&document.querySelector(".wi-capture-details strong")?.textContent==="Gallery-02.png"','Keyboard selects the next row');
+      await main.evaluate('document.querySelectorAll(".wi-capture-card")[1].click()');
+      await waitFor(main,'document.querySelector(".wi-capture-detail-preview img")?.naturalHeight>document.querySelector(".wi-capture-detail-preview img")?.naturalWidth','Portrait preview retains aspect');
+      const screenshot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'captures-gallery-portrait.png'),Buffer.from(screenshot.data,'base64'));
+      await choose('Записи');
+      await waitFor(main,'document.querySelectorAll(".wi-capture-card").length===1&&document.querySelector(".wi-capture-details strong")?.textContent==="Gallery recording.mp4"','Recording filter');
+      await choose('Все');
+      await waitFor(main,'document.querySelectorAll(".wi-capture-card").length>=21','All captures restored');
+      await main.evaluate('document.querySelector(".wi-capture-grid").scrollTop=1e5');
+      assert(await main.evaluate('document.querySelector(".wi-capture-grid").scrollTop>300'),'Older captures scroll independently');
+      return {samples,portrait:true,keyboard:true,videoFilter:true,independentScroll:true};
+    }finally{
+      await setStore({expanded:false,captureGallery:false,pinned:false,tab:'home',peek:null});
+      await main.invoke('settings_set',{settings:prior});
+      for(const file of files)await fs.unlink(file).catch(()=>{});
+    }
   });
   await check('Virtual desktop telemetry reaches the real frontend store',async()=>{
     const desk=await main.evaluate('(async()=>{const m=await import("/assets/runtime-debug.js");return m.ot.getState().vdesk;})()');

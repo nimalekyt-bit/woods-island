@@ -1,0 +1,15 @@
+[data-character-art] {
+  filter: var(--wi-character-theme-filter, brightness(1)) var(--woods-char-filter, brightness(1));
+}
+
+:root[data-theme="light"] [data-character-art][data-ink-art],
+[data-stage-theme="light"] [data-character-art][data-ink-art] {
+  --wi-character-theme-filter: invert(.96) hue-rotate(180deg);
+  filter: var(--wi-character-theme-filter) var(--woods-char-filter, brightness(1));
+}
+
+:root[data-theme="light"] .on-dark [data-character-art][data-ink-art],
+[data-stage-theme="light"] .on-dark [data-character-art][data-ink-art] {
+  --wi-character-theme-filter: brightness(1);
+  filter: var(--wi-character-theme-filter) var(--woods-char-filter, brightness(1));
+}

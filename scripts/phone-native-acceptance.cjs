@@ -23,12 +23,21 @@ async function verifyPhoneTransport({invoke,directory,profile=process.env.WOODS_
   try{
     receiver=await invoke('phone_start');assert(receiver.running&&receiver.url);
     const link=new URL(receiver.url);assert.equal(link.hostname,'127.0.0.1','Phone acceptance requires WOODS_PHONE_QA_LOOPBACK=1 on a passive QA process');
+    assert.equal(link.pathname,'/phone/app');
     const token=link.hash.slice(1),origin=link.origin;
     const androidHeaders={'User-Agent':'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',Accept:'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8','Sec-Fetch-Dest':'document','Sec-Fetch-Mode':'navigate','Sec-Fetch-Site':'none'};
-    const page=await request(origin,'/phone/',{headers:androidHeaders});assert.equal(page.status,200);assert(page.body.toString().includes('Woods Island'));assert.match(page.headers['content-security-policy'],/script-src 'self'/);assert(!page.body.toString().includes('https://'));
+    const page=await request(origin,link.pathname,{headers:androidHeaders});assert.equal(page.status,200);assert(page.body.toString().includes('Woods Island'));assert.match(page.headers['content-security-policy'],/script-src 'self'/);assert(!page.body.toString().includes('https://'));
     assert.equal(page.headers['content-type'],'text/html; charset=utf-8','Android navigation must render a page');
     assert.equal(page.headers['content-disposition'],undefined,'The pairing page must never be downloaded as a file');
     assert.equal(page.headers.location,undefined,'The QR landing page must not redirect to a file');
+    assert.match(page.body.toString(),/apple-touch-icon.*icon-180\.png/);
+    const manifest=await request(origin,'/phone/manifest.json');
+    assert.equal(manifest.json.start_url,link.pathname);
+    for(const size of [180,192,512]){
+      const icon=await request(origin,`/phone/icon-${size}.png`);
+      assert.equal(icon.status,200);assert.equal(icon.headers['content-type'],'image/png');
+      assert.equal(icon.body.readUInt32BE(16),size);assert.equal(icon.body.readUInt32BE(20),size);
+    }
     for(const [route,mime] of [['/phone/app.js','application/javascript'],['/phone/style.css','text/css']]){
       const asset=await request(origin,route,{headers:androidHeaders});assert.equal(asset.status,200);assert(asset.headers['content-type'].startsWith(mime));assert.equal(asset.headers['content-disposition'],undefined);assert(asset.body.length>100);
     }
@@ -41,6 +50,7 @@ async function verifyPhoneTransport({invoke,directory,profile=process.env.WOODS_
     const pending=await invoke('phone_state');assert(pending.pending&&pending.pending.device==='Woods QA phone');
     await assert.rejects(()=>invoke('phone_allow',{id:'wrong-pair'}));await invoke('phone_allow',{id:pending.pending.id});
     assert.equal((await request(origin,'/approval',{ticket})).json.status,'approved');
+    assert.equal((await request(origin,'/approval',{ticket})).json.status,'approved','A reopened phone may reuse its approved capability');
     assert.equal((await request(origin,'/pair',{method:'POST',body:JSON.stringify({token,device:'Second phone'})})).status,403,'The QR code must be single-use');
     assert.equal((await request(origin,'/file?name='+encodeURIComponent('../outside.txt'),{method:'POST',ticket,body:'outside'})).status,400);
     const text='Woods QA: текст с телефона 你好';assert.equal((await request(origin,'/text',{method:'POST',ticket,body:text})).status,200);

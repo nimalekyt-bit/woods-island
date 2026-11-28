@@ -62,10 +62,12 @@ test('All 23 SVG drawings preserve legacy attributes, paths and node reuse in si
   }
 });
 
-test('Catalog preserves original selections, five seasonal additions, translation, geometry and safe fallback', () => {
+test('Catalog preserves original selections, seasonal and v1.4.4 additions, translation, geometry and safe fallback', () => {
   let language = 'ru';
   const catalog = createCharacterCatalog({ creatures, things, renderers: genericDrawings, language: () => language });
-  assert.equal(catalog.catalog.length, 31);
+  assert.equal(catalog.catalog.length, 33);
+  assert.equal(catalog.find('pumpkin').id, 'pumpkin');
+  assert.equal(catalog.find('fox').id, 'fox');
   assert.equal(catalog.find('missing').id, 'none');
   for (const definition of catalog.catalog) {
     assert(definition.name && definition.desc);

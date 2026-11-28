@@ -2,6 +2,7 @@ export interface GarlandPoint {
   x: number;
   y: number;
   bottom: boolean;
+  crown: boolean;
   phase: number;
 }
 
@@ -28,6 +29,7 @@ export function garlandPoints(
       y = height,
       nx = 0, ny = 1,
       bottom = false,
+      crown = false,
       remaining = distance;
     if (remaining <= straight) {
       x += remaining;
@@ -43,19 +45,21 @@ export function garlandPoints(
       nx = 1; ny = 0;
     } else if (!capsule) break;
     else if ((remaining -= side) <= arc) {
+      crown = true;
       const angle = -remaining / radius;
       nx = Math.cos(angle); ny = Math.sin(angle);
       x = width - radius + nx * radius;
       y = radius + ny * radius;
     } else {
+      crown = true;
       x = width - radius - (remaining - arc);
       y = 0;
       nx = 0; ny = -1;
     }
     x += nx * 2.5; y += 7 + ny * 2.5;
-    points.push({ x, y, bottom, phase });
+    points.push({ x, y, bottom, crown, phase });
     if (phase && !(capsule && half - distance < 15 * .45))
-      points.push({ x: width - x, y, bottom, phase: -phase });
+      points.push({ x: width - x, y, bottom, crown, phase: -phase });
   }
   return points.sort((a, b) => a.phase - b.phase);
 }

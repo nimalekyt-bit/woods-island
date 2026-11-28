@@ -24,6 +24,9 @@ static VPN_CACHE: Mutex<Option<(Instant, Vec<Value>)>> = Mutex::new(None);
 static CUSTOM_VPN: Mutex<Option<CustomVpn>> = Mutex::new(None);
 static CUSTOM_VPN_OBSERVATION: std::sync::LazyLock<Mutex<Observation>> =
     std::sync::LazyLock::new(|| Mutex::new(Observation::default()));
+static CUSTOM_VPN_2: Mutex<Option<CustomVpn>> = Mutex::new(None);
+static CUSTOM_VPN_2_OBSERVATION: std::sync::LazyLock<Mutex<Observation>> =
+    std::sync::LazyLock::new(|| Mutex::new(Observation::default()));
 static VPN_ACTION: Mutex<()> = Mutex::new(());
 static VPN_ENABLED: AtomicBool = AtomicBool::new(true);
 static CLIENT_OBSERVATIONS: std::sync::LazyLock<
@@ -38,10 +41,10 @@ struct CustomVpn {
     elevated: bool,
 }
 
-fn custom_vpn(settings: &Value) -> Option<CustomVpn> {
-    let name = settings["vpnCustomName"].as_str()?.trim().to_owned();
-    let connect = settings["vpnCustomOn"].as_str()?.trim().to_owned();
-    let disconnect = settings["vpnCustomOff"].as_str()?.trim().to_owned();
+fn custom_vpn_keys(settings: &Value, k_name: &str, k_on: &str, k_off: &str, k_admin: &str) -> Option<CustomVpn> {
+    let name = settings[k_name].as_str()?.trim().to_owned();
+    let connect = settings[k_on].as_str()?.trim().to_owned();
+    let disconnect = settings[k_off].as_str()?.trim().to_owned();
     if name.is_empty()
         || name.len() > 100
         || [connect.as_str(), disconnect.as_str()]
@@ -54,8 +57,16 @@ fn custom_vpn(settings: &Value) -> Option<CustomVpn> {
         name,
         connect,
         disconnect,
-        elevated: settings["vpnCustomAdmin"].as_bool().unwrap_or(false),
+        elevated: settings[k_admin].as_bool().unwrap_or(false),
     })
+}
+
+fn custom_vpn(settings: &Value) -> Option<CustomVpn> {
+    custom_vpn_keys(settings, "vpnCustomName", "vpnCustomOn", "vpnCustomOff", "vpnCustomAdmin")
+}
+
+fn custom_vpn_second(settings: &Value) -> Option<CustomVpn> {
+    custom_vpn_keys(settings, "vpnCustom2Name", "vpnCustom2On", "vpnCustom2Off", "vpnCustom2Admin")
 }
 
 pub fn configure_vpn(settings: &Value) {
@@ -72,6 +83,43 @@ pub fn configure_vpn(settings: &Value) {
             .unwrap_or_else(|e| e.into_inner()) = Observation::default();
         vpn_refresh();
     }
+    drop(saved);
+    let next2 = custom_vpn_second(settings);
+    let mut saved2 = CUSTOM_VPN_2.lock().unwrap_or_else(|e| e.into_inner());
+    if *saved2 != next2 {
+        *saved2 = next2;
+        *CUSTOM_VPN_2_OBSERVATION
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Observation::default();
+        vpn_refresh();
+    }
+}
+
+pub fn toggle_second_vpn() -> Result<bool, String> {
+    let custom = CUSTOM_VPN_2
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or("Configure the second custom VPN client in settings first")?;
+    let before = network_snapshot();
+    let active = CUSTOM_VPN_2_OBSERVATION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .status(&custom.name, &before, Instant::now())
+        .unwrap_or(false);
+    let next_on = !active;
+    let command = if next_on { &custom.connect } else { &custom.disconnect };
+    if uri_command(command) {
+        crate::system::open_path(command, false, custom.elevated)?;
+    } else {
+        crate::system::run_vpn_command(command, custom.elevated)?;
+    }
+    CUSTOM_VPN_2_OBSERVATION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .command_completed(next_on, before, Instant::now());
+    vpn_refresh();
+    Ok(next_on)
 }
 
 struct Wlan(HANDLE);

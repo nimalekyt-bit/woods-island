@@ -1,4 +1,5 @@
 import { AudioGlyph } from '../components/AudioGlyph';
+import { CallStatusPill } from '../components/CallStatusPill';
 import { TrackArtwork } from '../components/TrackArtwork';
 import { AudioMixer } from '../controls/AudioMixer';
 import { CompactIndicators } from '../controls/CompactIndicators';
@@ -9,6 +10,9 @@ import { MediaSourcePicker } from '../media/MediaSources';
 import { invoke as typedInvoke } from '../ipc/client';
 import { CollapsedTrack, MediaTitle } from '../components/CollapsedTrack';
 import { PeripheralPanel } from '../peripherals/PeripheralPanel';
+import { LauncherAppPicker } from '../components/LauncherAppPicker';
+import { focusInputAfterActivation } from '../island/input-focus';
+import { handleLauncherPaste, launcherWebsiteUrl, pasteLauncherText } from '../island/launcher-input';
 import '../components/home-scroll.css';
 import { weatherDate } from '../weather/date';
 import { placePatch } from '../weather/places';
@@ -3002,6 +3006,7 @@ function Ym() {
     hasCharacter = be(),
     { shelf, time, charge, now } = Vm(),
     { lines, index, status, widths } = zm();
+  if (!media) return null;
   return (0, jsxRuntime.jsx)(LyricsMediaPill, {
     media,
     activeIndex: index,
@@ -3698,7 +3703,7 @@ function lh({ item: e, small: t = !1 }) {
         src: e.icon,
         alt: ``,
         draggable: !1,
-        className: t ? `size-[15px]` : `size-8`,
+        className: `wi-launcher-icon ${t ? `size-[15px]` : `size-8`}`,
       })
     : fe(e.path)
       ? (0, jsxRuntime.jsx)(Uf, { size: t ? 11 : 20, className: `text-accent-ink` })
@@ -3738,6 +3743,7 @@ function Launcher() {
     [l, u] = (0, ReactRuntime.useState)(null),
     [d, f] = (0, ReactRuntime.useState)(null),
     [p, m] = (0, ReactRuntime.useState)(null),
+    [addPickerOpen, setAddPickerOpen] = (0, ReactRuntime.useState)(false),
     [ctxMenu, setCtxMenu] = (0, ReactRuntime.useState)(null),
     h = (0, ReactRuntime.useRef)(null),
     g = (0, ReactRuntime.useRef)(!1),
@@ -3746,6 +3752,7 @@ function Launcher() {
     rowRef = (0, ReactRuntime.useRef)(null),
     y = (0, ReactRuntime.useRef)(null),
     b = (0, ReactRuntime.useRef)(null),
+    linkInput = (0, ReactRuntime.useRef)(null),
     x = () => {
       let e = v.current;
       if (!e) return;
@@ -3773,7 +3780,15 @@ function Launcher() {
       );
     };
   (0, ReactRuntime.useLayoutEffect)(x);
-  let S = p?.auto ? p.link.trim() : ``;
+  const openLinkId = p ? p.id : undefined;
+  ReactRuntime.useEffect(() => {
+    if (openLinkId === undefined) return;
+    return focusInputAfterActivation(() => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement && b.current?.contains(active) ? active : linkInput.current;
+    }, () => i.takeFocus());
+  }, [openLinkId]);
+  let S = p?.auto ? launcherWebsiteUrl(p.link) : null;
   ((0, ReactRuntime.useEffect)(() => {
     if (!S || !dh(S)) {
       m((e) => (e?.looking ? { ...e, looking: !1 } : e));
@@ -3785,7 +3800,7 @@ function Launcher() {
       i.launcherLinkIcon(S)
         .catch(() => null)
         .then((t) => {
-          e || m((e) => (e && e.auto && e.link.trim() === S ? { ...e, picture: t, looking: !1 } : e));
+          e || m((e) => (e && e.auto && launcherWebsiteUrl(e.link) === S ? { ...e, picture: t, looking: !1 } : e));
         });
     }, 700);
     return () => {
@@ -3941,30 +3956,40 @@ function Launcher() {
       onClick: (t) => se(e, t.currentTarget),
     }),
     ce = () => {
-      (m(null), useIslandStore.getState().setHoldOpen(!1));
+      setAddPickerOpen(false);
+      m(null);
+      useIslandStore.getState().setHoldOpen(false);
+    },
+    closeAddPicker = () => {
+      ce();
+      v.current?.querySelector('[data-launcher-plus]')?.focus({ preventScroll: true });
     },
     le = () => {
       if (!p || !p.link.trim() || p.saving) return;
+      const link = launcherWebsiteUrl(p.link);
+      if (!link) {
+        m({ ...p, bad: r('Введи адрес сайта, например example.com.', 'Enter a website address, for example example.com.') });
+        linkInput.current?.focus({ preventScroll: true });
+        return;
+      }
       let e = p,
         t = e.auto
-          ? e.picture && !e.looking
-            ? { kind: `picture`, data: e.picture }
-            : { kind: `auto` }
+          ? { kind: `auto` }
           : e.picture === null
             ? { kind: `plain` }
             : e.picture === e.had
               ? { kind: `keep` }
               : { kind: `picture`, data: e.picture };
       (m({ ...e, saving: !0, bad: null }),
-        (e.id === null ? i.launcherAddLink(e.link, e.name, t) : i.launcherEditLink(e.id, e.link, e.name, t))
+        (e.id === null ? i.launcherAddLink(link, e.name, t) : i.launcherEditLink(e.id, link, e.name, t))
           .then((e) => {
             (useIslandStore.setState({ launcher: e }), ce());
           })
           .catch((e) => m((t) => t && { ...t, saving: !1, bad: String(e) })));
     },
-    ue = () => ({
+    ue = (link = '') => ({
       id: null,
-      link: ``,
+      link,
       name: ``,
       bad: null,
       auto: !0,
@@ -3977,17 +4002,17 @@ function Launcher() {
       ev.preventDefault();
       ev.stopPropagation();
       o(null);
-      m(null);
+      if (p || addPickerOpen) ce();
       let wrapBox = v.current?.getBoundingClientRect();
       let left = wrapBox ? Math.max(4, Math.min(wrapBox.width - 178, ev.clientX - wrapBox.left - 80)) : 8;
       setCtxMenu({ item, left });
     },
     openLinkEditor = (item) => {
       if (!fe(item.path)) return;
-      i.takeFocus();
       useIslandStore.getState().setHoldOpen(!0);
       o(null);
       setCtxMenu(null);
+      setAddPickerOpen(false);
       m({
         id: item.id,
         link: item.path,
@@ -4011,6 +4036,7 @@ function Launcher() {
           .finally(() => useIslandStore.setState({ asking: !1 })));
     },
     me = (e) => {
+      if (e.nativeEvent.isComposing || handleLauncherPaste(e, e.currentTarget)) return;
       (e.key === `Enter` && le(), e.key === `Escape` && (e.stopPropagation(), ce()));
     },
     he = `h-8 rounded-lg bg-white/[0.07] px-2.5 text-[12px] text-ink outline-none placeholder:text-ink-3 focus:bg-white/[0.11]`,
@@ -4104,12 +4130,28 @@ function Launcher() {
             }),
           ],
         }),
+      addPickerOpen &&
+        (0, jsxRuntime.jsx)(LauncherAppPicker, {
+          panelRef: b,
+          items: e,
+          ru: r(`ru`, `en`) === `ru`,
+          onClose: closeAddPicker,
+          onLink: (url) => {
+            setAddPickerOpen(false);
+            m(ue(url));
+          },
+          onSaved: (items) => {
+            useIslandStore.setState({ launcher: items });
+            closeAddPicker();
+          },
+          setAsking: (asking) => useIslandStore.setState({ asking }),
+        }),
       p &&
         (0, jsxRuntime.jsxs)(`div`, {
           ref: b,
           "data-launcher-add": !0,
           "data-launcher-edit": p.id ?? void 0,
-          className: `absolute bottom-[calc(100%+6px)] left-0 z-10 flex w-[300px] flex-col gap-1.5 rounded-2xl bg-sheet p-2.5 shadow-2xl ring-1 ring-white/10`,
+          className: `absolute bottom-[calc(100%+6px)] left-0 z-10 flex w-[300px] max-w-full flex-col gap-1.5 rounded-2xl bg-sheet p-2.5 shadow-2xl ring-1 ring-white/10`,
           children: [
             (0, jsxRuntime.jsx)(`div`, {
               className: `px-0.5 text-[12px] font-semibold text-ink-2`,
@@ -4118,22 +4160,44 @@ function Launcher() {
                   ? r(`Ссылка в лаунчер`, `A link for the launcher`)
                   : r(`Изменить ссылку`, `Change the link`),
             }),
-            (0, jsxRuntime.jsx)(`input`, {
-              autoFocus: !0,
-              value: p.link,
-              onChange: (e) =>
-                m({ ...p, link: e.target.value, bad: null, picture: p.auto ? null : p.picture }),
-              onMouseDown: () => void i.takeFocus(),
-              onKeyDown: me,
-              spellCheck: !1,
-              placeholder: `https://…, steam://run/730`,
-              className: `${he} ${p.bad ? `ring-1 ring-danger/70` : ``}`,
+            (0, jsxRuntime.jsxs)(`div`, {
+              className: `flex gap-1.5`,
+              children: [
+                (0, jsxRuntime.jsx)(`input`, {
+                  ref: linkInput,
+                  autoFocus: !0,
+                  "data-launcher-url": !0,
+                  "aria-label": r('Адрес сайта', 'Website address'),
+                  inputMode: 'url',
+                  value: p.link,
+                  onChange: (e) =>
+                    m({ ...p, link: e.target.value, bad: null, picture: p.auto ? null : p.picture }),
+                  onKeyDown: me,
+                  spellCheck: !1,
+                  placeholder: `example.com`,
+                  className: `${he} min-w-0 flex-1 ${p.bad ? `ring-1 ring-danger/70` : ``}`,
+                }),
+                (0, jsxRuntime.jsx)(`button`, {
+                  type: 'button',
+                  "data-launcher-paste-url": !0,
+                  onMouseDown: (event) => event.preventDefault(),
+                  onClick: () => {
+                    const input = linkInput.current;
+                    if (!input) return;
+                    input.focus({ preventScroll: true });
+                    void pasteLauncherText(input);
+                  },
+                  className: `press h-8 shrink-0 rounded-lg bg-tile px-2.5 text-[11.5px] text-ink-2 hover:bg-tile-hover hover:text-ink`,
+                  children: r('Вставить', 'Paste'),
+                }),
+              ],
             }),
             (0, jsxRuntime.jsx)(`input`, {
+              "data-launcher-link-name": !0,
+              "aria-label": r('Название ярлыка', 'Shortcut name'),
               value: p.name,
               maxLength: 40,
               onChange: (e) => m({ ...p, name: e.target.value }),
-              onMouseDown: () => void i.takeFocus(),
               onKeyDown: me,
               placeholder: r(`Название (необязательно)`, `Name (optional)`),
               className: he,
@@ -4202,15 +4266,18 @@ function Launcher() {
               "data-launcher-add-note": !0,
               className: `px-0.5 text-[10.5px] leading-snug ${p.bad ? `text-danger` : `text-ink-3`}`,
               children:
-                p.bad ?? r(`Сайт или команда другой программы`, `A site, or a command of another program`),
+                p.bad ?? r(`Ссылка на сайт по HTTP или HTTPS`, `An HTTP or HTTPS link to a website`),
             }),
             (0, jsxRuntime.jsxs)(`div`, {
               className: `flex items-center justify-end gap-1.5`,
               children: [
                 (0, jsxRuntime.jsx)(`button`, {
-                  onClick: ce,
+                  onClick: p.id === null ? () => {
+                    m(null);
+                    setAddPickerOpen(true);
+                  } : ce,
                   className: `press h-7 shrink-0 rounded-full px-2.5 text-[11.5px] font-medium text-ink-2 hover:bg-white/8 hover:text-ink`,
-                  children: r(`Отмена`, `Cancel`),
+                  children: p.id === null ? r(`Назад`, `Back`) : r(`Отмена`, `Cancel`),
                 }),
                 (0, jsxRuntime.jsx)(`button`, {
                   "data-launcher-add-ok": !0,
@@ -4389,16 +4456,19 @@ function Launcher() {
           ),
           (0, jsxRuntime.jsx)(`button`, {
             "data-launcher-plus": !0,
+            "aria-expanded": addPickerOpen || !!p,
             title: r(
-              `Добавить ссылку. Перетаскивай ярлыки влево/вправо, чтобы менять порядок, или на центр другого — чтобы создать группу. Правый клик — меню`,
-              `Add a link. Drag shortcuts left/right to reorder, or onto another shortcut's center to group. Right-click for menu`,
+              `Добавить в лаунчер`,
+              `Add to launcher`,
             ),
             onClick: () => {
-              if (p) return ce();
+              if (p || addPickerOpen) return ce();
               setCtxMenu(null);
-              (i.takeFocus(), useIslandStore.getState().setHoldOpen(!0), o(null), m(ue()));
+              useIslandStore.getState().setHoldOpen(true);
+              o(null);
+              setAddPickerOpen(true);
             },
-            className: `press grid size-[46px] shrink-0 place-items-center rounded-xl border border-dashed border-white/15 text-ink-3 hover:border-white/30 hover:text-ink-2 ${p ? `border-white/30 text-ink-2` : ``}`,
+            className: `press grid size-[46px] shrink-0 place-items-center rounded-xl border border-dashed border-line text-ink-3 hover:bg-tile-hover hover:text-ink-2 ${p || addPickerOpen ? `bg-tile-hover text-ink-2` : ``}`,
             children: (0, jsxRuntime.jsx)(dp, { size: 18 }),
           }),
           e.length >= 2 &&
@@ -4581,6 +4651,8 @@ function HomePeripherals() {
 function Home() {
   let e = useIslandStore((e) => e.settings),
     t = useIslandStore((e) => e.media !== null),
+    activeCall = useIslandStore((s) => s.activeCall ?? null),
+    ru = r(`ru`, `en`) === `ru`,
     n = ce(e?.homeHidden, {
       media: t,
       mediaModule: e?.moduleMedia !== !1,
@@ -4626,6 +4698,7 @@ function Home() {
     "data-home": n.main ? (n.aside ? `aside` : `main`) : `tiles`,
     className: `home-scroll flex h-full min-h-0 flex-col gap-2.5`,
     children: [
+      activeCall?.active && (0, jsxRuntime.jsx)(CallStatusPill, { call: activeCall, ru }),
       n.main
         ? (0, jsxRuntime.jsxs)(`div`, {
             className: `flex min-h-0 flex-1 gap-2.5`,

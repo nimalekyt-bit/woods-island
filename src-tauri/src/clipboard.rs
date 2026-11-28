@@ -68,10 +68,30 @@ fn excluded() -> bool {
     false
 }
 
+#[derive(Default)]
+struct DuplicateTracker {
+    last: Option<[u8; 32]>,
+}
+
+impl DuplicateTracker {
+    fn observe(&mut self, kind: &str, content: &str) -> bool {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(kind.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(content.as_bytes());
+        let digest: [u8; 32] = hasher.finalize().into();
+        let again = self.last == Some(digest);
+        self.last = Some(digest);
+        again
+    }
+}
+
 pub fn start_watcher(app: tauri::AppHandle, state: std::sync::Arc<crate::AppState>) {
     use tauri::Emitter;
     std::thread::spawn(move || {
         let mut last_sequence = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+        let mut tracker = DuplicateTracker::default();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
@@ -104,13 +124,29 @@ pub fn start_watcher(app: tauri::AppHandle, state: std::sync::Arc<crate::AppStat
                 } else { None }
             } else { None };
             if let Some((content, kind)) = item {
+                let again = tracker.observe(kind, &content);
                 if let Ok(id) = state.clipboard_store.add_item(&content, kind) {
                     if let Err(error) = state.clipboard_store.prune(limit) { crate::app_log(&format!("Clipboard cleanup: {error}")); }
                     if let Ok(entry) = state.clipboard_store.get_preview(id) {
-                        let _ = app.emit("clipboard:new", serde_json::json!({"clip":entry,"own":own,"again":false}));
+                        let _ = app.emit("clipboard:new", serde_json::json!({"clip":entry,"own":own,"again":again}));
                     }
                 }
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_paste_duplicate_marks_again_without_suppressing_later_recopy() {
+        let mut tracker = DuplicateTracker::default();
+        assert!(!tracker.observe("text", "Hello Word"));
+        assert!(tracker.observe("text", "Hello Word"));
+        assert!(!tracker.observe("text", "Another snippet"));
+        assert!(!tracker.observe("text", "Hello Word"));
+        assert!(!tracker.observe("files", "Hello Word"));
+    }
 }

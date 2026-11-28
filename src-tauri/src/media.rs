@@ -641,9 +641,10 @@ async fn fetch_online_artwork(artist: &str, title: &str, duration_ms: u64) -> Op
 }
 
 fn advance_cached_media_position() -> Option<Value> {
-    let mut cached = CACHED_MEDIA.lock().ok()?.clone()?;
+    let mut guard = CACHED_MEDIA.lock().ok()?;
+    let cached = guard.as_mut()?;
     if cached["playing"] != true {
-        return Some(cached);
+        return Some(cached.clone());
     }
     let key = cached["key"].as_str().unwrap_or_default();
     let now = now_ms();
@@ -662,10 +663,7 @@ fn advance_cached_media_position() -> Option<Value> {
             }
         }
     }
-    if let Ok(mut guard) = CACHED_MEDIA.lock() {
-        *guard = Some(cached.clone());
-    }
-    Some(cached)
+    Some(cached.clone())
 }
 
 pub fn get_current_media() -> Option<Value> {
@@ -683,6 +681,7 @@ fn poll_current_media_with_manager(
     force_legacy: bool,
 ) -> (Option<Value>, Option<String>, bool) {
     let mut bridge = crate::music_bridge::current().filter(|_| !is_hidden(crate::music_bridge::APP_ID));
+    let phone = crate::music_bridge::phone_current().filter(|_| !is_hidden(crate::music_bridge::SEFIRAH_APP_ID));
     let legacy_visible: Vec<Value> = cached_legacy_snapshots(force_legacy)
         .into_iter()
         .filter(|m| m["app"].as_str().is_some_and(|id| !is_hidden(id)))
@@ -699,6 +698,8 @@ fn poll_current_media_with_manager(
     let mut current = if let Some(ref picked_id) = picked {
         if picked_id == crate::music_bridge::APP_ID {
             bridge.clone()
+        } else if picked_id == crate::music_bridge::SEFIRAH_APP_ID {
+            phone.clone()
         } else if let Some(found) = legacy_visible.iter().find(|m| m["app"].as_str() == Some(picked_id.as_str())) {
             Some(found.clone())
         } else if browser_fallback::is_browser_id(picked_id) {
@@ -725,6 +726,7 @@ fn poll_current_media_with_manager(
         let legacy_any = legacy_visible.first().cloned();
         let gsmtc_playing = gsmtc.as_ref().is_some_and(|m| m["playing"] == true);
         let bridge_playing = bridge.as_ref().is_some_and(|m| m["playing"] == true);
+        let phone_playing = phone.as_ref().is_some_and(|m| m["playing"] == true);
         // Only query Core Audio browser fallback when neither GSMTC nor bridge is already playing,
         // or when explicitly picking a browser fallback source.
         let gsmtc_apps: Vec<String> = gsmtc
@@ -732,7 +734,7 @@ fn poll_current_media_with_manager(
             .and_then(|m| m["app"].as_str())
             .map(|id| vec![id.to_owned()])
             .unwrap_or_default();
-        let browser_visible: Vec<Value> = if !gsmtc_playing && !bridge_playing {
+        let browser_visible: Vec<Value> = if !gsmtc_playing && !bridge_playing && !phone_playing {
             cached_browser_snapshots(force_legacy, &gsmtc_apps)
                 .into_iter()
                 .filter(|m| m["app"].as_str().is_some_and(|id| !is_hidden(id)))
@@ -752,12 +754,14 @@ fn poll_current_media_with_manager(
             bridge
         } else if gsmtc_playing {
             gsmtc
+        } else if phone_playing {
+            phone.clone()
         } else if legacy_playing.is_some() {
             legacy_playing
         } else if browser_playing.is_some() {
             browser_playing
         } else {
-            gsmtc.or(bridge).or(legacy_any).or(browser_any)
+            gsmtc.or(bridge).or(legacy_any).or(browser_any).or_else(|| phone.clone())
         };
     }
     if current.as_ref().is_some_and(|media|media["app"]==crate::music_bridge::APP_ID&&media["cover"].is_null())&&active_app_id.is_none() {
@@ -770,7 +774,7 @@ fn poll_current_media_with_manager(
                 let _=key;media["cover"]=json!(cover);
             }
         }
-        let extra = usize::from(crate::music_bridge::current().is_some()) + legacy_visible.len();
+        let extra = usize::from(crate::music_bridge::current().is_some()) + usize::from(phone.is_some()) + legacy_visible.len();
         let existing = media["sources"].as_u64().unwrap_or(1) as usize;
         if existing < extra.max(1) {
             media["sources"] = json!(extra.max(1));
@@ -869,7 +873,7 @@ fn read_current_media_from_manager(
     };
 
     let title = props.Title().unwrap_or_default().to_string();
-    if title.is_empty() {
+    if title.trim().is_empty() {
         return (None, Some(app_id), true);
     }
 
@@ -961,6 +965,10 @@ pub fn get_media_sources() -> Vec<Value> {
     let shown_id = get_current_media().and_then(|media| media["app"].as_str().map(str::to_owned));
     if let Some(media)=crate::music_bridge::current() {
         result.push(json!({"id":crate::music_bridge::APP_ID,"name":format_app_name(crate::music_bridge::APP_ID),"title":media["title"],"playing":media["playing"],"hidden":is_hidden(crate::music_bridge::APP_ID),"active":shown_id.as_deref()==Some(crate::music_bridge::APP_ID)}));
+    }
+    if let Some(media) = crate::music_bridge::phone_current() {
+        let id = crate::music_bridge::SEFIRAH_APP_ID;
+        result.push(json!({"id":id,"name":media["appName"],"title":media["title"],"playing":media["playing"],"hidden":is_hidden(id),"active":shown_id.as_deref()==Some(id)}));
     }
     for media in legacy::snapshots() {
         if let Some(id) = media["app"].as_str() {
@@ -1653,7 +1661,13 @@ pub fn start_media_loop(app: tauri::AppHandle) {
                         last_active_app_id = app_id;
                     }
 
+                    let mut polled = polled;
                     if let Ok(mut guard) = CACHED_MEDIA.lock() {
+                        if let Some(track) = polled.as_mut().filter(|track| track["cover"].is_null()) {
+                            if let Some(previous) = guard.as_ref().filter(|previous| previous["key"] == track["key"]) {
+                                track["cover"] = previous["cover"].clone();
+                            }
+                        }
                         *guard = polled.clone();
                     }
                     for waiter in refresh_waiters.drain(..) {
@@ -1719,7 +1733,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
 
                             tauri::async_runtime::spawn(async move {
                                 // Prefer the player's own late thumbnail before an online fallback.
-                                tokio::time::sleep(Duration::from_millis(1400)).await;
+                                tokio::time::sleep(Duration::from_millis(700)).await;
                                 if !cached_media().is_some_and(|media| media["key"] == key_for_task && media["cover"].is_null()) { return; }
                                 if let Some(artwork) = fetch_online_artwork(&artist, &title, duration_ms).await {
                                     let mut current = CACHED_MEDIA.lock().unwrap();

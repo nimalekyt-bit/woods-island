@@ -2,6 +2,8 @@
 import { compactIndicatorWidth } from '../controls/indicator-model';
 import { useLivePreview } from '../island/useLivePreview';
 import { HolidayEffects } from '../holidays/HolidayEffects';
+import { BatteryEdgeBar } from '../components/BatteryEdgeBar';
+import { characterTintFilter } from '../characters/tint';
 import { freeLicense } from '../free';
 import {
   C as e,
@@ -209,9 +211,12 @@ function k({ scene: t, live: stageLive, s: i, license: o = freeLicense, pausable
               : (0, _.jsx)(de, {})
         : (0, _.jsx)(me, {}),
     $ = j && (!actual || realMedia?.playing) ? `music` : `idle`,
-    Ae = W.color
-      ? { "--color-island": W.color, ...(W.theme === `light` ? { "--color-black": W.color } : {}) }
-      : {};
+    Ae = {
+      ...(W.color
+        ? { "--color-island": W.color, ...(W.theme === `light` ? { "--color-black": W.color } : {}) }
+        : {}),
+      "--woods-char-filter": characterTintFilter(i.characterTint),
+    };
   if (actual && !preview.ready) return _.jsx('div',{'data-live-preview-loading':true,className:'grid h-[180px] place-items-center rounded-2xl bg-[#1c1d22] text-[12px] text-white/50',children:preview.error?n('Не удалось загрузить остров','Could not load the island'):n('Загружаю остров…','Loading the island…')});
   return (0, _.jsxs)(`div`, {
     ref: q,
@@ -252,6 +257,12 @@ function k({ scene: t, live: stageLive, s: i, license: o = freeLicense, pausable
             onUpdate: B ? () => se.postRender(p) : void 0,
             children: [
               B && (0, _.jsx)(ye, { mood: $, accent, ears: !V, round: V, scaled: !0 }),
+              i.batteryBar === true &&
+                (0, _.jsx)(BatteryEdgeBar, {
+                  enabled: true,
+                  height: i.batteryBarHeight ?? 2,
+                  battery: actual ? realBattery : { percent: 76, plugged: false },
+                }),
               actual && _.jsx(HolidayEffects,{settings:i,width:R,height:z,capsule:V,visible:true,readMusicLevel:()=>m.getState().level??0}),
               P.kind === `attach` &&
                 (0, _.jsx)(ve, { id: P.id, mood: $, face: a(K) && (K !== `liveMedia` || I === `normal`) }),

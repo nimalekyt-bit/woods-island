@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadTypeScript } = require('./load-runtime-typescript.cjs');
 const { createIslandInteractions, hasPersistentActivity } = loadTypeScript('runtime/island/interactions.ts');
-const { createMediaEventController, COVER_WAIT_MS } = loadTypeScript('runtime/media/events.ts');
+const { createMediaEventController, COVER_WAIT_MS, MISSING_MEDIA_GRACE_MS } = loadTypeScript('runtime/media/events.ts');
 
 function clock() {
   let now = 0;
@@ -112,6 +112,30 @@ test('Phone pairing keeps its approval visible and rechecks a scheduled collapse
 const track = (key, playing = true) => ({ key, playing, title: key });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('An older bootstrap cannot overwrite the live track or its late artwork', () => {
+  const f = mediaFixture();
+  f.controller.update(track('live'));
+  f.controller.cover({ key: 'live', cover: 'new-cover' });
+  f.controller.seed(track('stale', false), 'old-cover');
+  assert.equal(f.state.media.key, 'live');
+  assert.equal(f.state.live, true);
+  assert.equal(f.state.cover, 'new-cover');
+});
+
+test('A transient empty playing session keeps the pill until the next metadata update', () => {
+  const f = mediaFixture();
+  f.controller.seed(track('first'), 'first-cover');
+  f.controller.update(null);
+  f.advance(MISSING_MEDIA_GRACE_MS - 1);
+  assert.equal(f.state.media.key, 'first');
+  assert.equal(f.state.live, true);
+  f.controller.cover({ key: 'second', cover: 'second-cover' });
+  f.controller.update(track('second'));
+  f.advance(MISSING_MEDIA_GRACE_MS);
+  assert.equal(f.state.media.key, 'second');
+  assert.equal(f.state.cover, 'second-cover');
+});
+
 test('Cover arriving before metadata is applied; only the latest color request may publish', async () => {
   const f = mediaFixture(); f.controller.cover({ key: 'first', cover: 'image1' }); f.controller.update(track('first'));
   assert.equal(f.state.cover, 'image1'); assert.equal(f.tasks.size, 0);
@@ -152,7 +176,8 @@ test('Metadata cannot postpone pause collapse; resume cancels it; null/dispose d
   f.advance(100); assert.equal(f.state.live, false);
   f.controller.update(track('same')); f.controller.update(track('same', false)); f.advance(2000);
   f.controller.update(track('same')); f.advance(1000); assert.equal(f.state.live, true);
-  f.controller.update(null); assert.equal(f.state.cover, null); assert.equal(f.state.level, 0); assert.equal(f.tasks.size, 0);
+  f.controller.update(null); f.advance(MISSING_MEDIA_GRACE_MS);
+  assert.equal(f.state.cover, null); assert.equal(f.state.level, 0); assert.equal(f.tasks.size, 0);
   f.colors[0].resolve('#111111'); await flush(); assert.equal(f.state.accent, null);
   f.controller.update(track('last')); f.controller.cover({ key: 'last', cover: 'last' }); f.controller.update(track('last', false));
   f.controller.dispose(); assert.equal(f.tasks.size, 0); const before = JSON.stringify(f.state);

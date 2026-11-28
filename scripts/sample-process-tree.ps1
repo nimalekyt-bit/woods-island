@@ -10,14 +10,27 @@ $gpuInitialized = $false
 $gpuError = $null
 $servicePrevious = @{}
 $mediaServiceIds = @(Get-CimInstance Win32_Service -Filter "Name LIKE 'NPSMSvc%'" -ErrorAction SilentlyContinue | Where-Object ProcessId -gt 0 | Select-Object -ExpandProperty ProcessId -Unique)
+$rootStartedAt = (Get-CimInstance Win32_Process -Filter "ProcessId = $RootProcessId" -Property CreationDate).CreationDate
+if ($null -eq $rootStartedAt) { throw "Benchmark root process disappeared before sampling" }
 while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
-    $inventory = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)
+    $inventory = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate |
+        Where-Object { $null -ne $_.CreationDate -and $_.CreationDate -ge $rootStartedAt })
+    if (-not ($inventory | Where-Object { $_.ProcessId -eq $RootProcessId -and $_.CreationDate -eq $rootStartedAt })) {
+        throw "Benchmark root exited or changed process identity"
+    }
     $ids = [System.Collections.Generic.HashSet[int]]::new()
+    $creation = @{}
+    $creation[$RootProcessId] = $rootStartedAt
     [void]$ids.Add($RootProcessId)
     do {
         $added = $false
         foreach ($entry in $inventory) {
-            if ($ids.Contains([int]$entry.ParentProcessId) -and $ids.Add([int]$entry.ProcessId)) { $added = $true }
+            $parentId = [int]$entry.ParentProcessId
+            $entryId = [int]$entry.ProcessId
+            if ($ids.Contains($parentId) -and $entry.CreationDate -ge $creation[$parentId] -and $ids.Add($entryId)) {
+                $creation[$entryId] = $entry.CreationDate
+                $added = $true
+            }
         }
     } while ($added)
     # Expand GPU instance names once per phase, after the WebView2 tree is warm.
@@ -54,12 +67,13 @@ while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
         try {
             $process = [System.Diagnostics.Process]::GetProcessById($id)
             $cpu = $process.TotalProcessorTime.TotalSeconds
-            if ($previous.ContainsKey($id)) {
+            $processKey = "$id/$($creation[$id].Ticks)"
+            if ($previous.ContainsKey($processKey)) {
                 # Avoid Math.Max's integer overload truncating fractional CPU seconds.
-                $delta = $cpu - $previous[$id]
+                $delta = $cpu - $previous[$processKey]
                 if ($delta -gt 0) { $cpuDelta += $delta }
             }
-            $previous[$id] = $cpu
+            $previous[$processKey] = $cpu
             $working += $process.WorkingSet64; $private += $process.PrivateMemorySize64; $count++
             [void]$names.Add($process.ProcessName)
             $process.Dispose()

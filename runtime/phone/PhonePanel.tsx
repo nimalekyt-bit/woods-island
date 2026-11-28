@@ -70,6 +70,7 @@ export function PhonePanel({
     [error, setError] = React.useState(""),
     [qr, setQr] = React.useState<string | null>(null),
     [help, setHelp] = React.useState(false),
+    [showAlternateQr, setShowAlternateQr] = React.useState(false),
     [copied, setCopied] = React.useState(false),
     [upload, setUpload] = React.useState<UploadProgress | null>(null);
   const mounted = React.useRef(true),
@@ -300,7 +301,12 @@ export function PhonePanel({
           </div>
         ) : !linked ? (
           <div className="wi-phone-pair">
-            {state?.url ? (
+            {state?.remembered && !showAlternateQr ? (
+              <p data-phone-remembered>
+                {t("Открой Woods Island на телефоне. Здесь появится запрос на подключение.",
+                  "Open Woods Island on your phone. The connection request will appear here.")}
+              </p>
+            ) : state?.url ? (
               <>
                 <div data-phone-qr>
                   {qr ? (
@@ -435,16 +441,16 @@ export function PhonePanel({
           <button
             data-phone-renew
             disabled={busy !== null}
-            onClick={() => void act("phone_renew")}
+            onClick={() => { setShowAlternateQr(true); void act("phone_renew"); }}
           >
             <RefreshCw size={12} />
-            {t("Новый код", "New code")}
+            {state?.remembered && !showAlternateQr ? t("Подключить по QR", "Pair with QR") : t("Новый код", "New code")}
           </button>
           <button
             data-phone-stop
             disabled={busy !== null}
             title={t("Отключить телефон", "Disconnect phone")}
-            onClick={() => void act("phone_stop")}
+            onClick={() => { setShowAlternateQr(false); void act("phone_stop"); }}
           >
             <svg
               width="13"

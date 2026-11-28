@@ -18,6 +18,7 @@ interface MediaPorts<M extends MediaTrack> {
 // color extraction belong to this controller so changing tracks cannot leave
 // timers or stale asynchronous color updates behind.
 export const COVER_WAIT_MS = 4000;
+export const MISSING_MEDIA_GRACE_MS = 900;
 export function createMediaEventController<M extends MediaTrack>(ports: MediaPorts<M>) {
   const schedule = ports.schedule ?? scheduleTimeout;
   const activity = createMediaActivityTracker({
@@ -27,8 +28,10 @@ export function createMediaEventController<M extends MediaTrack>(ports: MediaPor
   let pendingCover: CoverEvent | null = null;
   let appliedKey: string | null = null;
   let cancelFallback: (() => void) | null = null;
+  let cancelMissing: (() => void) | null = null;
   let revision = 0;
   let disposed = false;
+  let observed = false;
   const stopFallback = () => { cancelFallback?.(); cancelFallback = null; };
   const applyCover = ({ key, cover }: CoverEvent) => {
     stopFallback();
@@ -40,12 +43,7 @@ export function createMediaEventController<M extends MediaTrack>(ports: MediaPor
       if (!disposed && currentRevision === revision && ports.getMedia()?.key === key) ports.setAccent(accent);
     }).catch(() => {});
   };
-  return {
-    seed(media: M | null, cover: string | null) {
-      if (disposed) return;
-      if (media && cover) applyCover({ key: media.key, cover });
-    },
-    update(media: M | null) {
+  const applyMedia = (media: M | null) => {
       if (disposed) return;
       const previous = ports.getMedia();
       ports.setMedia(media);
@@ -71,12 +69,31 @@ export function createMediaEventController<M extends MediaTrack>(ports: MediaPor
         applyCover({ key: media.key, cover: media.cover });
       }
       activity.update(media);
+  };
+  return {
+    seed(media: M | null, cover: string | null) {
+      if (disposed || observed) return;
+      applyMedia(media && cover ? { ...media, cover } : media);
+    },
+    update(media: M | null) {
+      if (disposed) return;
+      observed = true;
+      if (!media && ports.getMedia()?.playing) {
+        if (!cancelMissing) cancelMissing = schedule(() => {
+          cancelMissing = null;
+          applyMedia(null);
+        }, MISSING_MEDIA_GRACE_MS);
+        return;
+      }
+      cancelMissing?.();
+      cancelMissing = null;
+      applyMedia(media);
     },
     cover(event: CoverEvent) {
       if (disposed) return;
       if (ports.getMedia()?.key !== event.key) pendingCover = event;
       else applyCover(event);
     },
-    dispose() { disposed = true; ++revision; pendingCover = null; stopFallback(); activity.dispose(); },
+    dispose() { disposed = true; ++revision; pendingCover = null; cancelMissing?.(); stopFallback(); activity.dispose(); },
   };
 }

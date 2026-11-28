@@ -764,7 +764,7 @@ fn acknowledge_handoff(pid: u32, created: u64, name: &str, timeout: u32) -> Resu
         _ => Err("Watchdog commit wait failed".into()),
     }
 }
-fn spawn_replacement() -> Result<(), String> {
+pub(crate) fn spawn_replacement() -> Result<(), String> {
     if STOPPING.load(Ordering::SeqCst) {
         return Err("Application is stopping".into());
     }

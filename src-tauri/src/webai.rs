@@ -234,18 +234,32 @@ fn view_activity(app:&AppHandle,webview:&tauri::Webview,visible:bool)->Result<()
         }
     }).map_err(|e|e.to_string())
 }
+fn set_controller_visible(view:&tauri::Webview,visible:bool){
+    let _=view.with_webview(move|platform|unsafe{
+        let _=platform.controller().SetIsVisible(visible);
+    });
+}
+fn hide_webview_cleanly(view:&tauri::Webview)->Result<(),String>{
+    set_controller_visible(view,false);
+    view.hide().map_err(|e|e.to_string())
+}
 fn hide_views(app:&AppHandle,except:Option<&str>)->Result<(),String>{
-    for service in ["chatgpt","openai","claude","gemini","deepseek","grok","qwen"]{if except==Some(service){continue;}if let Some(webview)=app.get_webview(&format!("web-ai-{service}")){if webview.window().label()!="main"{continue;}webview.hide().map_err(|e|e.to_string())?;view_activity(app,&webview,false)?;}}
+    for service in ["chatgpt","openai","claude","gemini","deepseek","grok","qwen"]{if except==Some(service){continue;}if let Some(webview)=app.get_webview(&format!("web-ai-{service}")){if webview.window().label()!="main"{continue;}hide_webview_cleanly(&webview)?;view_activity(app,&webview,false)?;}}
     Ok(())
 }
 fn show_view(app:&AppHandle,view:&tauri::Webview)->Result<(),String>{
     view_activity(app,view,true)?;
     let loaded=VIEW_STATUS.lock().unwrap().get(view.label()).is_some_and(|s|s.phase=="loaded"&&(s.target!="window"||s.revealed_navigation==Some(s.navigation)));
-    if loaded {view.show()}else{view.hide()}.map_err(|e|e.to_string())
+    if loaded {
+        set_controller_visible(view,true);
+        view.show().map_err(|e|e.to_string())
+    } else {
+        hide_webview_cleanly(view)
+    }
 }
 fn hide_pop_views(app:&AppHandle,except:Option<&str>)->Result<(),String>{
     for service in ["chatgpt","openai","claude","gemini","deepseek","grok","qwen"]{if except==Some(service){continue;}
-        if let Some(view)=app.get_webview(&format!("web-ai-{service}")){if view.window().label()!="web-ai-window"{continue;}view.hide().map_err(|e|e.to_string())?;view_activity(app,&view,false)?;}
+        if let Some(view)=app.get_webview(&format!("web-ai-{service}")){if view.window().label()!="web-ai-window"{continue;}hide_webview_cleanly(&view)?;view_activity(app,&view,false)?;}
     }Ok(())
 }
 pub fn hide(app:&AppHandle,word:u64)->Result<(),String>{
@@ -280,12 +294,12 @@ pub fn embed(app:&AppHandle,service:&str,x:f64,y:f64,width:f64,height:f64,focus:
     }else{
         let window=app.get_window("main").ok_or("Main window is unavailable")?;
         let view=window.add_child(tauri::webview::WebviewBuilder::new(&label,WebviewUrl::External(reqwest::Url::parse("about:blank").unwrap())).initialization_script(surface_script(app,"embedded")).focused(false),bounds.position,bounds.size).map_err(|e|e.to_string())?;
-        view.hide().map_err(|e|e.to_string())?;
+        hide_webview_cleanly(&view)?;
         observe_navigation(app,&view,service,"embedded",url)?;view
     };
     webview.set_bounds(bounds).map_err(|e|e.to_string())?;
     apply_surface(app,&webview,"embedded")?;
-    if !accept_word(word){webview.hide().map_err(|e|e.to_string())?;return view_activity(app,&webview,false);}
+    if !accept_word(word){hide_webview_cleanly(&webview)?;return view_activity(app,&webview,false);}
     show_view(app,&webview)?;
     EMBEDDED_ACTIVE.store(true,Ordering::SeqCst);
     if !crate::win::WindowManager::passive_qa(){
@@ -409,7 +423,7 @@ pub fn window_attach(app:&AppHandle,service:&str,x:f64,y:f64,width:f64,height:f6
     let label=format!("web-ai-{service}");
     let view=if let Some(view)=app.get_webview(&label){retarget(app,&view,&window,"window")?;view}else{
         let view=window.add_child(tauri::webview::WebviewBuilder::new(&label,WebviewUrl::External(reqwest::Url::parse("about:blank").unwrap())).initialization_script(surface_script(app,"window")).focused(false),bounds.position,bounds.size).map_err(|e|e.to_string())?;
-        view.hide().map_err(|e|e.to_string())?;observe_navigation(app,&view,service,"window",url)?;view
+        hide_webview_cleanly(&view)?;observe_navigation(app,&view,service,"window",url)?;view
     };
     view.set_bounds(bounds).map_err(|e|e.to_string())?;apply_surface(app,&view,"window")?;show_view(app,&view)
 }

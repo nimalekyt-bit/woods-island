@@ -1,11 +1,14 @@
 //! Compatibility with the owner's existing Yandex Music connector.
 //! Only loopback metadata is read automatically; commands require a user action.
 use serde_json::{json, Value};
-use std::{collections::VecDeque, io::{Read, Write}, net::{TcpListener, TcpStream}, sync::Mutex, time::Duration};
+use std::{collections::VecDeque, io::{Read, Write}, net::{TcpListener, TcpStream}, sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 
 pub const APP_ID: &str = "ru.yandex.desktop.music.mod.connector";
+pub const SEFIRAH_APP_ID: &str = "sefirah.phone.media";
 const FRESH_MS: u64 = 3000;
 static TRACK: Mutex<Option<Value>> = Mutex::new(None);
+static PHONE_TRACK: Mutex<Option<Value>> = Mutex::new(None);
+static SEFIRAH_ENABLED: AtomicBool = AtomicBool::new(false);
 static COMMANDS: Mutex<VecDeque<(u64, Value)>> = Mutex::new(VecDeque::new());
 static STATUS: Mutex<Option<String>> = Mutex::new(None);
 
@@ -13,11 +16,37 @@ fn normalize(input: &Value, now: u64) -> Result<Value, String> {
     let title = input["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or("Track title is required")?;
     let artist = input["artist"].as_str().unwrap_or("");
     let number = |key: &str| input[key].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64).ok_or_else(|| format!("Invalid {key}"));
-    let duration = number("duration")?;
-    let position = number("progress")?.min(duration.max(1));
+    let duration = number("duration").unwrap_or(0);
+    let position = number("progress").unwrap_or(0).min(duration.max(1));
     let playing = input["isPlaying"].as_bool().ok_or("Playing state is required")?;
-    let cover = input["coverUrl"].as_str().filter(|url| url.starts_with("https://"));
-    Ok(json!({"key":format!("{}|{}|{}|{}",APP_ID,input["trackId"],artist,title), "title":title,"artist":artist,"album":"", "app":APP_ID,"appName":"Яндекс Музыка", "playing":playing,"positionMs":position,"durationMs":duration, "cover":cover,"updatedAt":now,"sources":1,"canSeek":false,"transport":"yandex-connector"}))
+    let cover = ["coverUrl", "coverUri", "cover", "artworkUrl"].iter()
+        .filter_map(|field| input[*field].as_str())
+        .chain([&input["cover"]["url"], &input["cover"]["uri"], &input["album"]["coverUri"], &input["artwork"]["url"]]
+            .into_iter().filter_map(Value::as_str))
+        .find_map(artwork_url);
+    let is_sefirah = input["source"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("sefirah"));
+    let app_id = if is_sefirah { SEFIRAH_APP_ID } else { APP_ID };
+    let app_name = if is_sefirah { input["appName"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("Sefirah (Phone)") } else { "Яндекс Музыка" };
+    let transport = if is_sefirah { "sefirah-bridge" } else { "yandex-connector" };
+    Ok(json!({"key":format!("{}|{}|{}|{}",app_id,input["trackId"],artist,title), "title":title,"artist":artist,"album":input["album"].as_str().unwrap_or(""), "app":app_id,"appName":app_name, "playing":playing,"positionMs":position,"durationMs":duration, "cover":cover,"updatedAt":now,"sources":1,"canSeek":false,"transport":transport}))
+}
+
+fn artwork_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.starts_with("data:image/") {
+        return Some(raw.to_owned());
+    }
+    let yandex = |address: &str| address.starts_with("avatars.yandex.net/") || address.starts_with("avatars.mds.yandex.net/");
+    let address = raw.strip_prefix("//").or_else(|| raw.strip_prefix("http://").filter(|address| yandex(address))).unwrap_or(raw);
+    let url = if raw.starts_with("https://") {
+        raw.to_owned()
+    } else if yandex(address) || raw.starts_with("//") {
+        format!("https://{address}")
+    } else {
+        return None;
+    };
+    let url = reqwest::Url::parse(&url.replace("%25%25", "400x400").replace("%%", "400x400")).ok()?;
+    (url.host_str().is_some() && url.username().is_empty() && url.password().is_none()).then(|| url.into())
 }
 
 fn fresh(track: &Value, now: u64) -> Option<Value> {
@@ -35,8 +64,20 @@ pub fn current() -> Option<Value> {
     TRACK.lock().unwrap().as_ref().and_then(|track| fresh(track, crate::media::now_ms()))
 }
 
+pub fn phone_current() -> Option<Value> {
+    if !SEFIRAH_ENABLED.load(Ordering::Relaxed) { return None; }
+    PHONE_TRACK.lock().unwrap().as_ref().and_then(|track| fresh(track, crate::media::now_ms()))
+}
+
+pub fn configure(enabled: bool) {
+    if SEFIRAH_ENABLED.swap(enabled, Ordering::Relaxed) != enabled {
+        if !enabled { *PHONE_TRACK.lock().unwrap() = None; }
+        crate::media::notify_wake();
+    }
+}
+
 pub fn diagnostics() -> Value {
-    json!({"connected":current().is_some(), "problem":STATUS.lock().unwrap().clone(), "port":std::env::var("WOODS_ISLAND_MUSIC_PORT").ok().and_then(|s|s.parse::<u16>().ok()).unwrap_or(3003)})
+    json!({"connected":current().is_some() || phone_current().is_some(), "problem":STATUS.lock().unwrap().clone(), "port":std::env::var("WOODS_ISLAND_MUSIC_PORT").ok().and_then(|s|s.parse::<u16>().ok()).unwrap_or(3003)})
 }
 
 fn connector_action(action: &str, playing: bool) -> Result<Option<&'static str>, String> {
@@ -85,13 +126,28 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
     }
     let (status, payload) = match (method,path) {
         ("OPTIONS",_) => (200,json!({})),
-        ("POST","/track") => {
-            match serde_json::from_slice::<Value>(&bytes[header_end..header_end+length]).map_err(|e|e.to_string()).and_then(|input|normalize(&input,crate::media::now_ms())) {
-                Ok(track) => {
+        ("POST","/sefirah") if !SEFIRAH_ENABLED.load(Ordering::Relaxed) => (404,json!({"error":"Sefirah bridge disabled"})),
+        ("POST","/track") | ("POST","/sefirah") => {
+            let parsed = serde_json::from_slice::<Value>(&bytes[header_end..header_end+length]).map_err(|e|e.to_string()).map(|mut input| {
+                if let Some(obj) = input.as_object_mut() {
+                    if path == "/sefirah" { obj.insert("source".into(), json!("sefirah")); }
+                    else { obj.remove("source"); }
+                }
+                input
+            });
+            match parsed.and_then(|input|normalize(&input,crate::media::now_ms())) {
+                Ok(mut track) => {
                     let changed = {
-                        let mut guard = TRACK.lock().unwrap();
+                        let source = if path == "/sefirah" { &PHONE_TRACK } else { &TRACK };
+                        let mut guard = source.lock().unwrap();
                         let diff = guard.as_ref().map(|prev| {
-                            if prev["key"] != track["key"] || prev["playing"] != track["playing"] {
+                            if prev["key"] != track["key"] {
+                                return true;
+                            }
+                            if track["cover"].is_null() {
+                                track["cover"] = prev["cover"].clone();
+                            }
+                            if prev["cover"] != track["cover"] || prev["playing"] != track["playing"] {
                                 return true;
                             }
                             let prev_pos = prev["positionMs"].as_u64().unwrap_or(0);
@@ -157,5 +213,11 @@ pub fn start() {
         assert_eq!(connector_action("pause",false).unwrap(),None);
         assert_eq!(connector_action("pause",true).unwrap(),Some("pause"));
         assert!(connector_action("seek",true).is_err());
+    }
+    #[test] fn accepts_late_yandex_cover_uri_with_size_placeholder() {
+        let mut input = track();
+        input["coverUrl"] = Value::Null;
+        input["coverUri"] = json!("avatars.yandex.net/get-music-content/123/art/%%");
+        assert_eq!(normalize(&input, 0).unwrap()["cover"], "https://avatars.yandex.net/get-music-content/123/art/400x400");
     }
 }

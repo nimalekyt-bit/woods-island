@@ -196,7 +196,8 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
     const measuredDepth = Math.min(32, height * 0.92);
     const activeFloor = islandSpectrum ? 0.08 * Math.min(1, strongestLobe * 4) : 0;
     const cursor = ports.cursor();
-    const pointer = cursor ? { x: cursor.x - (bounds.left + width / 2), y: cursor.y - bounds.top } : null;
+    const pointer = cursor && !contourOwner.closest('[data-island-layout="bottom"]')
+      ? { x: cursor.x - (bounds.left + width / 2), y: cursor.y - bounds.top } : null;
     for (let index = 0; index < LIQUID_POINTS; index++) {
       const x = xAt(index), taper = taperAt(index);
       let amplitude = 0;

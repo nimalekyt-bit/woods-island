@@ -42,6 +42,12 @@ pub mod snow_surface;
 pub mod appbar;
 pub mod clips;
 pub mod diagnostics;
+pub mod calendar;
+pub mod plugins;
+pub mod calls;
+pub mod mirror;
+pub mod dock;
+mod launcher_icons;
 #[cfg(test)]
 mod update_tests;
 
@@ -168,6 +174,19 @@ fn default_settings() -> Value {
     "monitor": "",
     "monitorFollowCursor": false,
     "fullscreenMoveToOtherMonitor": false,
+    "positionMode": "top",
+    "allMonitors": false,
+    "batteryBar": false,
+    "batteryBarHeight": 2,
+    "touchpadGestures": true,
+    "showCallStatus": true,
+    "launcherDock": false,
+    "launcherDockSide": "right",
+    "characterTint": "",
+    "calendarFeeds": [],
+    "pluginsDisabled": [],
+    "sefirahBridge": true,
+    "agentAura": true,
     "liquidSpectrum": false,
     "opacityRest": 100,
     "opacityOpen": 100,
@@ -225,6 +244,7 @@ fn default_settings() -> Value {
     "hotkeyVoiceCommand": "",
     "hotkeyThrough": "",
     "hotkeyVpn": "",
+    "hotkeyVpn2": "",
     "hotkeyMediaPill": "",
     "hotkeyTheme": "",
     "hotkeyFullscreen": "",
@@ -263,6 +283,10 @@ fn default_settings() -> Value {
     "vpnCustomOn": "",
     "vpnCustomOff": "",
     "vpnCustomAdmin": false,
+    "vpnCustom2Name": "",
+    "vpnCustom2On": "",
+    "vpnCustom2Off": "",
+    "vpnCustom2Admin": false,
     "audioOutput": "",
     "audioInput": "",
     "showVolume": true,
@@ -312,15 +336,47 @@ fn default_settings() -> Value {
 }"###).expect("Valid default settings JSON")
 }
 
+fn windows_text_scale_factor() -> f64 {
+    use windows::{core::w, Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW}};
+    let mut percent = 100u32;
+    let mut size = 4u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Accessibility"),
+            w!("TextScaleFactor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut percent as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_ok() && (100..=225).contains(&percent) {
+        percent as f64 / 100.0
+    } else {
+        1.0
+    }
+}
+
 fn island_zoom(settings: &Value) -> f64 {
-    (settings["scale"].as_f64().unwrap_or(100.0) / 100.0).clamp(0.8, 2.0)
+    let user_scale = settings["scale"].as_f64().unwrap_or(100.0) / 100.0;
+    let text_scale = windows_text_scale_factor();
+    (user_scale * text_scale).clamp(0.8, 2.0)
 }
 
 fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let window = app.get_window("main").ok_or("Main window unavailable")?;
     let settings = state.settings.lock().unwrap().clone();
+    let text_scale = windows_text_scale_factor();
     let zoom = island_zoom(&settings);
-    app.get_webview("main").ok_or("Main view unavailable")?.set_zoom(zoom).map_err(|e|e.to_string())?;
+    let main_view = app.get_webview("main").ok_or("Main view unavailable")?;
+    main_view.set_zoom(zoom).map_err(|e|e.to_string())?;
+    if text_scale > 1.001 {
+        let base_px = (16.0 / text_scale).clamp(6.0, 16.0);
+        let _ = main_view.eval(&format!("document.documentElement.style.fontSize='{base_px:.3}px';"));
+    } else {
+        let _ = main_view.eval("document.documentElement.style.fontSize='';");
+    }
     win::WindowManager::set_zoom(zoom);
     let monitors = app.available_monitors().map_err(|e|e.to_string())?;
     let primary = app.primary_monitor().map_err(|e|e.to_string())?;
@@ -334,10 +390,130 @@ fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result<(), String
         .or(monitors.first())
         .ok_or("Monitor unavailable")?;
     let hwnd = HWND(window.hwnd().map_err(|e|e.to_string())?.0 as _);
-    win::WindowManager::position_on_monitor(hwnd, monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor(), zoom, settings["offsetX"].as_i64().unwrap_or(0).clamp(-10000,10000) as i32, settings["underTaskbar"].as_bool().unwrap_or(true), state.is_tall.load(Ordering::Relaxed));
+    let previous_anchor = win::WindowManager::resolved_anchor();
+    let previous_height = win::WindowManager::layout_viewport_height(hwnd);
+    let pos_mode = settings["positionMode"].as_str().unwrap_or("top");
+    let resolved = win::WindowManager::position_on_monitor_anchored(hwnd, monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor(), zoom, settings["offsetX"].as_i64().unwrap_or(0).clamp(-10000,10000) as i32, settings["underTaskbar"].as_bool().unwrap_or(true), state.is_tall.load(Ordering::Relaxed), pos_mode);
+    let _ = app.emit("island:anchor", resolved);
     let rect = *state.island_rect.lock().unwrap();
-    win::WindowManager::update_island_region(hwnd, if state.is_tucked.load(Ordering::Relaxed){None}else{Some((rect.x-4,0,rect.x+rect.w+4,rect.y+rect.h+6))});
+    let at_bottom = |anchor| matches!(anchor, "bottom" | "taskbar");
+    let valid_rect = if state.is_tucked.load(Ordering::Relaxed) {
+        None
+    } else if rect.w > 20 && rect.h > 10 {
+        let height = win::WindowManager::layout_viewport_height(hwnd).unwrap_or(480.).round() as i32;
+        let y = if at_bottom(resolved) {
+            let inset = if at_bottom(previous_anchor) {
+                (previous_height.unwrap_or(height as f64).round() as i32 - rect.y - rect.h).clamp(0, 30)
+            } else { 18 };
+            (height - rect.h - inset).max(0)
+        } else if at_bottom(previous_anchor) { 8 } else { rect.y.max(0) };
+        Some((rect.x.max(0), y, rect.x + rect.w, y + rect.h))
+    } else {
+        Some((240, 0, 520, 48))
+    };
+    win::WindowManager::update_island_region(hwnd, valid_rect);
+    sync_multi_monitor_mirrors(app, state, monitor.name().map(String::as_str).unwrap_or(""), monitor.scale_factor(), None);
+    sync_side_dock(app, state, monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor());
     Ok(())
+}
+
+fn sync_side_dock(
+    _app: &AppHandle,
+    state: &AppState,
+    mon_left: i32,
+    mon_top: i32,
+    mon_width: i32,
+    mon_height: i32,
+    scale: f64,
+) {
+    let settings = state.settings.lock().unwrap().clone();
+    let enabled = settings["launcherDock"].as_bool().unwrap_or(false);
+    if !enabled {
+        dock::sync(dock::DockConfig::default());
+        return;
+    }
+    let side = dock::DockSide::parse(settings["launcherDockSide"].as_str().unwrap_or("right"));
+    let hide_fs = settings["hideInFullscreen"].as_bool().unwrap_or(true);
+    let fullscreen_hidden = hide_fs && ISLAND_FULLSCREEN.load(Ordering::Relaxed);
+    let items = {
+        let raw = state.launcher_items.lock().unwrap();
+        dock::items_from_launcher(&raw)
+    };
+    dock::sync(dock::DockConfig {
+        enabled: true,
+        side,
+        mon_left,
+        mon_top,
+        mon_width,
+        mon_height,
+        scale,
+        capture_visible: settings["captureVisible"].as_bool().unwrap_or(false),
+        fullscreen_hidden,
+        items,
+    });
+}
+
+fn sync_multi_monitor_mirrors(
+    app: &AppHandle,
+    state: &AppState,
+    active_monitor_name: &str,
+    active_scale: f64,
+    fullscreen_monitor: Option<visibility::Bounds>,
+) {
+    let settings = state.settings.lock().unwrap().clone();
+    let enabled = settings["allMonitors"].as_bool().unwrap_or(false);
+    if !enabled {
+        mirror::sync(mirror::MirrorState::default());
+        return;
+    }
+    let monitors = app.available_monitors().unwrap_or_default();
+    if monitors.len() <= 1 {
+        mirror::sync(mirror::MirrorState::default());
+        return;
+    }
+    let hide_fs = settings["hideInFullscreen"].as_bool().unwrap_or(true);
+    let secondary: Vec<mirror::MirrorMonitor> = monitors
+        .iter()
+        .filter(|m| m.name().map(String::as_str).unwrap_or("") != active_monitor_name)
+        .map(|m| {
+            let b = visibility::Bounds {
+                left: m.position().x,
+                top: m.position().y,
+                right: m.position().x + m.size().width as i32,
+                bottom: m.position().y + m.size().height as i32,
+            };
+            mirror::MirrorMonitor {
+                name: m.name().cloned().unwrap_or_default(),
+                left: b.left,
+                top: b.top,
+                width: m.size().width as i32,
+                height: m.size().height as i32,
+                scale: m.scale_factor(),
+                hidden_by_fullscreen: hide_fs && fullscreen_monitor == Some(b),
+            }
+        })
+        .collect();
+    let hwnd_val = state.main_hwnd.lock().unwrap().unwrap_or(0);
+    let expanded = state.is_expanded.load(Ordering::Relaxed);
+    let tucked = state.is_tucked.load(Ordering::Relaxed);
+    let hidden = state.is_hidden.load(Ordering::Relaxed);
+    mirror::sync(mirror::MirrorState {
+        enabled: true,
+        source_hwnd: hwnd_val,
+        source_scale: active_scale,
+        source_visual: win::WindowManager::visual_bounds_snapshot(),
+        source_height: win::WindowManager::hit_height(),
+        source_layout_height: win::WindowManager::base_canvas_height(),
+        anchor: win::WindowManager::resolved_anchor().to_string(),
+        offset_x: settings["offsetX"].as_i64().unwrap_or(0).clamp(-10000, 10000) as i32,
+        under_taskbar: settings["underTaskbar"].as_bool().unwrap_or(true),
+        capture_visible: settings["captureVisible"].as_bool().unwrap_or(false),
+        active_visible: !tucked && !hidden,
+        expanded,
+        resume_after: None,
+        zoom: settings["scale"].as_f64().unwrap_or(100.).clamp(80., 200.) / 100.,
+        monitors: secondary,
+    });
 }
 
 fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
@@ -362,11 +538,24 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
         let mut last_monitor_x: i32 = 0;
         let mut pending_cursor_monitor: Option<String> = None;
         let mut allow_edge = false;
+        let mut last_cursor_xy: (i32, i32) = (i32::MIN, i32::MIN);
+        let mut cursor_still_since = std::time::Instant::now();
 
         loop {
             let tucked = state.is_tucked.load(Ordering::Relaxed);
             let hidden = state.is_hidden.load(Ordering::Relaxed);
-            let sleep_ms = if (tucked || hidden) && !allow_edge { 100 } else { 25 };
+            let expanded_now = state.is_expanded.load(Ordering::Relaxed);
+            let cursor_idle = !expanded_now && !is_hovered && cursor_still_since.elapsed() >= std::time::Duration::from_millis(1500);
+            let near_canvas = last_near.is_some();
+            let sleep_ms = if (tucked || hidden) && !allow_edge {
+                100
+            } else if cursor_idle {
+                50
+            } else if near_canvas || is_hovered {
+                15
+            } else {
+                25
+            };
             std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
 
             let hwnd_val = *state.main_hwnd.lock().unwrap();
@@ -381,6 +570,10 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                 Some(pos) => pos,
                 None => continue,
             };
+            if (cursor_x, cursor_y) != last_cursor_xy {
+                last_cursor_xy = (cursor_x, cursor_y);
+                cursor_still_since = std::time::Instant::now();
+            }
 
             let win_rect = match win::WindowManager::get_window_rect(hwnd) {
                 Some(r) => r,
@@ -391,16 +584,19 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
             let rel_x = ((cursor_x - win_rect.left) as f64 / scale).round() as i32;
             let rel_y = ((cursor_y - win_rect.top) as f64 / scale).round() as i32;
 
-            let pad_x = 4;
-            let pad_bottom = 6;
-            let inside_pill = rect.y + rect.h > 0 && (rel_x >= (rect.x - pad_x) && rel_x <= (rect.x + rect.w + pad_x))
-                && (rel_y >= 0 && rel_y <= (rect.y + rect.h + pad_bottom));
+            // Strict 1:1 match with the actual `[data-island]` DOM rect so clicks in the
+            // snow/garland overscan or empty gap around the pill always pass through to apps behind it.
+            let inside_pill = win::WindowManager::point_in_pill(rel_x, rel_y, rect.x, rect.y, rect.w, rect.h);
 
             // Cursor touching top 3 pixels near island activates edge unfold
-            let at_top_edge = rel_y >= -2 && rel_y <= 3 && (rel_x >= (rect.x - 20) && rel_x <= (rect.x + rect.w + 20));
-
             let canvas_css_w = (win_rect.right - win_rect.left) as f64 / scale;
             let canvas_css_h = (win_rect.bottom - win_rect.top) as f64 / scale;
+            let at_anchor_edge = if matches!(win::WindowManager::resolved_anchor(), "bottom" | "taskbar") {
+                (canvas_css_h - rel_y as f64).abs() <= 3.0
+            } else {
+                (-2..=3).contains(&rel_y)
+            };
+            let at_edge = at_anchor_edge && rel_x >= rect.x - 20 && rel_x <= rect.x + rect.w + 20;
             if !tucked
                 && !hidden
                 && (rel_x as f64) > -150.0
@@ -442,7 +638,7 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
             }
             esc_was_down = esc_down;
 
-            let click_through = state.click_through.load(Ordering::Relaxed);
+            let click_through = state.click_through.load(Ordering::Relaxed) && !rect.expanded;
             let effective_inside = inside_pill && !click_through;
             win::WindowManager::set_hover_passthrough(!effective_inside);
             if effective_inside != is_hovered {
@@ -450,9 +646,9 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                 let _ = app.emit_to("main", "hover", is_hovered);
             }
 
-            let at_top_edge = at_top_edge && allow_edge;
-            if at_top_edge != is_edge {
-                is_edge = at_top_edge;
+            let at_edge = at_edge && allow_edge;
+            if at_edge != is_edge {
+                is_edge = at_edge;
                 let _ = app.emit_to("main", "island:edge", is_edge);
             }
             let check_interval = if (tucked || hidden) && ISLAND_FULLSCREEN.load(Ordering::Relaxed) {
@@ -488,11 +684,12 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                 let local = visibility::unfolded_bounds(visibility::Bounds { left:rect.x, top, right:rect.x+rect.w, bottom:top+rect.h.max(1) }, tucked, &mut unfolded_anchor);
                 let anchor = visibility::Bounds { left:win_rect.left+(local.left as f64*scale).round() as i32, top:win_rect.top+(local.top as f64*scale).round() as i32, right:win_rect.left+(local.right as f64*scale).round() as i32, bottom:win_rect.top+(local.bottom as f64*scale).round() as i32 };
                 context["under"]=json!(visibility::Bounds::from_json(&context["bounds"]).is_some_and(|window|anchor.intersects(window)));
+                let all_monitors = settings["allMonitors"].as_bool().unwrap_or(false);
                 let follow_cursor = settings["monitorFollowCursor"].as_bool().unwrap_or(false);
                 let fullscreen_move = settings["fullscreenMoveToOtherMonitor"].as_bool().unwrap_or(false);
                 let fs_monitor_bounds = visibility::Bounds::from_json(&context["fullscreenMonitor"]);
                 let dpi_dirty = win::WindowManager::take_dpi_dirty();
-                if dpi_dirty || settings_changed || follow_cursor || fullscreen_move || last_monitor_check.elapsed() >= std::time::Duration::from_secs(3) {
+                if dpi_dirty || settings_changed || follow_cursor || fullscreen_move || all_monitors || last_monitor_check.elapsed() >= std::time::Duration::from_secs(3) {
                     last_monitor_check = std::time::Instant::now();
                     let monitors = app.available_monitors().unwrap_or_default();
                     let primary = app.primary_monitor().ok().flatten();
@@ -508,12 +705,32 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                         }
                     }).collect();
                     let preferred = settings["monitor"].as_str().unwrap_or("");
+                    // When allMonitors is enabled without monitorFollowCursor, only switch active
+                    // monitor if the user intentionally brings the cursor into the pill zone of another monitor.
+                    let anchor_now = win::WindowManager::resolved_anchor();
+                    let cursor_in_secondary_pill = all_monitors && !rect.expanded && descs.iter().any(|m| {
+                        let cx = m.left + m.width / 2;
+                        let near_x = (cursor_x - cx).abs() <= 180;
+                        let near_y = if anchor_now == "bottom" || anchor_now == "taskbar" {
+                            cursor_y >= m.top + m.height - 96 && cursor_y <= m.top + m.height
+                        } else {
+                            cursor_y >= m.top && cursor_y <= m.top + 56
+                        };
+                        near_x && near_y
+                    });
+                    let current_active_for_pref = state.active_monitor.lock().unwrap().clone();
+                    let effective_preferred = if (all_monitors && !follow_cursor) || rect.expanded {
+                        current_active_for_pref.as_deref().unwrap_or(preferred)
+                    } else {
+                        preferred
+                    };
+                    let effective_follow = follow_cursor || cursor_in_secondary_pill;
                     if let Some(target_idx) = visibility::select_target_monitor(
                         &descs,
-                        preferred,
-                        follow_cursor,
+                        effective_preferred,
+                        effective_follow,
                         Some((cursor_x, cursor_y)),
-                        fullscreen_move,
+                        fullscreen_move && !rect.expanded,
                         fs_monitor_bounds,
                         rect.expanded,
                     ) {
@@ -524,7 +741,7 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                         let should_switch = if current_active.as_deref() == Some(target_name.as_str()) {
                             pending_cursor_monitor = None;
                             true
-                        } else if !follow_cursor || evacuated || dpi_dirty || settings_changed || current_active.is_none() {
+                        } else if !effective_follow || evacuated || dpi_dirty || settings_changed || current_active.is_none() || cursor_in_secondary_pill {
                             pending_cursor_monitor = None;
                             true
                         } else if pending_cursor_monitor.as_deref() == Some(target_name.as_str()) {
@@ -535,7 +752,7 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                             false
                         };
                         if should_switch {
-                            if !follow_cursor && !fullscreen_move {
+                            if !follow_cursor && !fullscreen_move && !all_monitors {
                                 *state.active_monitor.lock().unwrap() = None;
                             } else {
                                 *state.active_monitor.lock().unwrap() = Some(target_name.clone());
@@ -545,7 +762,7 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                                 // Island moved onto a free monitor, so it is no longer covered by the fullscreen app.
                                 context["fullscreen"] = json!(false);
                             }
-                            let key = format!("{}|{}|{}|{}|{}|{:?}|{:?}|{}", settings["scale"], settings["monitor"], target_name, settings["offsetX"], settings["underTaskbar"], monitor.position(), monitor.size(), monitor.scale_factor());
+                            let key = format!("{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}", settings["scale"], settings["monitor"], settings["positionMode"], target_name, settings["offsetX"], settings["underTaskbar"], monitor.position(), monitor.size(), monitor.scale_factor());
                             if dpi_dirty || key != geometry_key {
                                 let moved_monitor = last_monitor_name
                                     .as_deref()
@@ -556,7 +773,8 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                                 geometry_key = key;
                                 let scale_changed = last_scale_factor > 0.0 && (monitor.scale_factor() - last_scale_factor).abs() > 0.01;
                                 last_scale_factor = monitor.scale_factor();
-                                if moved_monitor && !tucked && !hidden {
+                                // With allMonitors on, both displays already show the pill — hand off instantaneously with zero jump!
+                                if moved_monitor && !all_monitors && !tucked && !hidden {
                                     let _ = app.emit_to("main", "island:monitor-move", json!({"phase": "leave", "direction": move_dir}));
                                     std::thread::sleep(std::time::Duration::from_millis(145));
                                 }
@@ -566,10 +784,16 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
                                     if dpi_dirty || scale_changed {
                                         let _ = app.emit_to("main", "island:dpi-changed", monitor.scale_factor());
                                     }
-                                    if moved_monitor && !tucked && !hidden {
+                                    if moved_monitor && !all_monitors && !tucked && !hidden {
                                         let _ = app.emit_to("main", "island:monitor-move", json!({"phase": "arrive", "direction": move_dir}));
                                     }
                                 }
+                            }
+                            if all_monitors {
+                                sync_multi_monitor_mirrors(&app, &state, &target_name, monitor.scale_factor(), fs_monitor_bounds);
+                            }
+                            if settings["launcherDock"].as_bool().unwrap_or(false) {
+                                sync_side_dock(&app, &state, monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor());
                             }
                         }
                     }
@@ -600,7 +824,27 @@ fn start_cursor_loop(app: AppHandle, state: Arc<AppState>) {
 
 /// Called on app startup to initialize the entire frontend Zustand store
 #[tauri::command]
-async fn bootstrap(state:tauri::State<'_, Arc<AppState>>)->Result<Value,String>{let state=state.inner().clone();tauri::async_runtime::spawn_blocking(move||{app_log("bootstrap worker entered");let result={let telemetry=telemetry::snapshot();json!({"settings":state.settings.lock().unwrap().clone(),"shelf":shelf_snapshot(&state),"launcher":state.launcher_items.lock().unwrap().clone(),"media":media::get_current_media(),"cover":media::get_current_cover(),"hotkeyErrors":state.hotkey_errors.lock().unwrap().clone(),"audio":audio::state().ok(),"privacy":telemetry["privacy"],"downloads":telemetry::downloads_snapshot(),"vpn":null,"update":null,"version":env!("CARGO_PKG_VERSION"),"capsLock":telemetry["capsLock"],"layout":telemetry["layout"],"license":license_status(),"recoveryWarnings":storage::recovery_warnings(),"clipboardTemporary":state.clipboard_store.is_temporary(),"clipboardPreviewLimit":clipboard::PREVIEW_LIMIT,"trialOver":false,"news":news_get(),"battery":telemetry["battery"],"vdesk":telemetry["vdesk"]})};app_log("bootstrap worker completed");result}).await.map_err(|e|e.to_string())}
+async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app_log("bootstrap worker entered");
+        let telemetry = telemetry::snapshot();
+        let current_media = media::get_current_media();
+        let cover = current_media.as_ref().and_then(|track| track["cover"].as_str());
+        let result = json!({
+            "settings":state.settings.lock().unwrap().clone(),"shelf":shelf_snapshot(&state),
+            "launcher":state.launcher_items.lock().unwrap().clone(),"media":current_media,"cover":cover,
+            "hotkeyErrors":state.hotkey_errors.lock().unwrap().clone(),"audio":audio::state().ok(),
+            "privacy":telemetry["privacy"],"downloads":telemetry::downloads_snapshot(),"vpn":null,"update":null,
+            "version":env!("CARGO_PKG_VERSION"),"capsLock":telemetry["capsLock"],"layout":telemetry["layout"],
+            "license":license_status(),"recoveryWarnings":storage::recovery_warnings(),
+            "clipboardTemporary":state.clipboard_store.is_temporary(),"clipboardPreviewLimit":clipboard::PREVIEW_LIMIT,
+            "trialOver":false,"news":news_get(),"battery":telemetry["battery"],"vdesk":telemetry["vdesk"]
+        });
+        app_log("bootstrap worker completed");
+        result
+    }).await.map_err(|error| error.to_string())
+}
 
 #[tauri::command]
 async fn pets_catalog()->Result<Value,String>{tauri::async_runtime::spawn_blocking(||pets::import_profile(&storage::get_storage_dir(),false)).await.map_err(|e|e.to_string())}
@@ -615,7 +859,9 @@ fn report_page_scale(width: Option<f64>, state: tauri::State<'_, Arc<AppState>>)
         if let Some(value) = *state.main_hwnd.lock().unwrap() {
             win::WindowManager::report_page_width(HWND(value as _), width.unwrap());
             let rect = *state.island_rect.lock().unwrap();
-            win::WindowManager::update_island_region(HWND(value as _),if rect.y+rect.h<=0{None}else{Some((rect.x-4,0,rect.x+rect.w+4,rect.y+rect.h+6))});
+            if rect.w > 0 && rect.h > 0 && !state.is_tucked.load(Ordering::Relaxed) {
+                win::WindowManager::refresh_pill_region(HWND(value as _), (rect.x, rect.y, rect.x + rect.w, rect.y + rect.h));
+            }
         }
     }
 }
@@ -632,6 +878,7 @@ fn report_island_rect(
     attachment_right: Option<f64>,
     attachment_bottom: Option<f64>,
     settling: Option<bool>,
+    app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Value {
     if ![x,y,w,h].iter().all(|v|v.is_finite()) || w<0.0 || h<0.0 { return Value::Null; }
@@ -639,7 +886,7 @@ fn report_island_rect(
     let bottom = win::safe_visual_inset(attachment_bottom);
     let hwnd_value = *state.main_hwnd.lock().unwrap();
     let canvas = hwnd_value.filter(|value| *value != 0).map(|value| {
-        win::WindowManager::ensure_attachment_canvas(windows::Win32::Foundation::HWND(value as _), right, bottom)
+        win::WindowManager::ensure_attachment_canvas(windows::Win32::Foundation::HWND(value as _), right, bottom, settling.unwrap_or(true))
     });
     let mut rect = state.island_rect.lock().unwrap();
     rect.x = (x + canvas.as_ref().map(|canvas| canvas.shift_x).unwrap_or(0.0)).floor() as i32;
@@ -647,31 +894,43 @@ fn report_island_rect(
     rect.w = w.ceil() as i32;
     rect.h = h.ceil() as i32;
     rect.expanded = expanded;
-    let actually_tucked=tucked&&rect.y+rect.h<=0;
+    let bottom_anchor = matches!(win::WindowManager::resolved_anchor(), "bottom" | "taskbar");
+    let actually_tucked = tucked && if bottom_anchor {
+        canvas.as_ref().is_some_and(|canvas| rect.y as f64 >= canvas.layout_height)
+    } else {
+        rect.y + rect.h <= 0
+    };
     if state.is_tucked.swap(actually_tucked,Ordering::Relaxed)!=actually_tucked{
         snow_surface::set_island_visible(!actually_tucked);
         update_low_power(actually_tucked, state.is_hidden.load(Ordering::Relaxed), ISLAND_FULLSCREEN.load(Ordering::Relaxed));
     }
-    state.is_expanded.store(expanded, Ordering::Relaxed);
-    state.click_through.store(through, Ordering::Relaxed);
-    win::WindowManager::set_click_through(through);
+    if state.is_expanded.swap(expanded, Ordering::Relaxed) != expanded {
+        if let Some(hwnd) = hwnd_value.filter(|value| *value != 0) {
+            win::WindowManager::set_activatable(HWND(hwnd as _), expanded);
+        }
+    }
+    win::WindowManager::set_click_through(through && state.click_through.load(Ordering::Relaxed));
+    mirror::set_active_visible(!actually_tucked && !state.is_hidden.load(Ordering::Relaxed), expanded);
 
     if let Some(hwnd_val) = hwnd_value {
         if hwnd_val != 0 {
             let hwnd = windows::Win32::Foundation::HWND(hwnd_val as _);
-            let pad_x = 4;
-            let pad_bottom = 6;
-            let x1 = (rect.x - pad_x).max(0);
-            let y1 = 0;
-            let x2 = rect.x + rect.w + pad_x;
-            let y2 = rect.y + rect.h + pad_bottom;
+            // Keep CURRENT_BOUNDS strictly equal to `[data-island]` (visual_bounds() separately
+            // adds shadow/snow/garland overscan to SetWindowRgn without blocking clicks behind it).
+            let x1 = rect.x.max(0);
+            let y1 = rect.y.max(0);
+            let x2 = (rect.x + rect.w).max(x1);
+            let y2 = (rect.y + rect.h).max(y1);
             win::WindowManager::update_island_region_ex(
                 hwnd,
-                if tucked && rect.y+rect.h<=0 {None}else{Some((x1, y1, x2, y2))},
+                if actually_tucked {None}else{Some((x1, y1, x2, y2))},
                 right,
                 bottom,
                 settling.unwrap_or(true),
             );
+            if settling.unwrap_or(true) && !expanded && !tucked && rect.h <= 64 {
+                mirror::request_compact_frame(&app, hwnd);
+            }
         }
     }
     canvas.map(|canvas| json!({"layoutViewportHeight":canvas.layout_height,"canvasOverscanWidth":canvas.overscan_width,"canvasOverscanBottom":canvas.overscan_bottom})).unwrap_or(Value::Null)
@@ -778,12 +1037,14 @@ fn settings_set(settings:Option<Value>,app:AppHandle,state:tauri::State<'_, Arc<
  if patch["audioOutput"].is_string() || patch["audioInput"].is_string() {audio::configure(&updated);}
  if patch["loadInPill"].is_array() {system_load::configure();}
  if patch["mediaHidden"].is_array() {media::configure(&updated);}
+ if let Some(enabled)=patch["sefirahBridge"].as_bool(){music_bridge::configure(enabled);}
  if patch["agentsAsk"].is_boolean(){agents::configure(updated["agentsAsk"]!=false);}
  if patch.as_object().unwrap().keys().any(|key|key.starts_with("vpnCustom")||key=="showVpn") {network::configure_vpn(&updated);}
  if patch["captureVisible"].is_boolean() {if let Some(window)=app.get_window("main"){if let Err(e)=window.set_content_protected(!updated["captureVisible"].as_bool().unwrap_or(false)){warnings.push(e.to_string());}}}
- if patch.as_object().unwrap().keys().any(|k|["scale","monitor","offsetX","underTaskbar","notchBar","style"].contains(&k.as_str())) {if let Err(e)=apply_island_geometry(&app,&state){warnings.push(e);}}
+ if patch["allMonitors"].as_bool() == Some(false) { *state.active_monitor.lock().unwrap() = None; mirror::sync(mirror::MirrorState::default()); }
+ if patch.as_object().unwrap().keys().any(|k|["scale","monitor","offsetX","underTaskbar","notchBar","style","positionMode","allMonitors","captureVisible","launcherDock","launcherDockSide","hideInFullscreen"].contains(&k.as_str())) {if let Err(e)=apply_island_geometry(&app,&state){warnings.push(e);}}
  if patch.as_object().unwrap().keys().any(|key|key.starts_with("snow")||["garland","reducedMotion","monitor"].contains(&key.as_str())){snow_surface::refresh();}
- if patch.as_object().unwrap().keys().any(|key|["notchBar","notchLook","monitor","scale","style","underTaskbar","offsetX"].contains(&key.as_str())){appbar::refresh();}
+ if patch.as_object().unwrap().keys().any(|key|["notchBar","notchLook","monitor","scale","style","underTaskbar","offsetX","positionMode"].contains(&key.as_str())){appbar::refresh();}
  if let Some(on)=patch["autostart"].as_bool(){if std::env::var_os("WOODS_ISLAND_DATA_DIR").is_none(){if let Err(e)=system::autostart(on){warnings.push(e);}}}
  if let Some(hide_tray)=patch["hideTrayIcon"].as_bool(){if let Some(tray)=app.tray_by_id("woods-tray"){let _=tray.set_visible(!hide_tray);}}
  if patch.as_object().unwrap().keys().any(|k|k.starts_with("hotkey")||k=="showVpn"){warnings.extend(register_hotkeys(&app,&updated));}
@@ -869,17 +1130,56 @@ fn launcher_list(state: tauri::State<'_, Arc<AppState>>) -> Vec<Value> {
 }
 
 #[tauri::command]
+async fn launcher_pick_paths(app: AppHandle) -> Result<Vec<String>, String> {
+    let owner = app.get_window("main").and_then(|window| window.hwnd().ok())
+        .map_or(0, |hwnd| hwnd.0 as isize);
+    tauri::async_runtime::spawn_blocking(move || {
+        system::pick_files_for(HWND(owner as _), true)
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn launcher_path_key(path: &str) -> String {
+    path.replace('/', "\\").to_lowercase()
+}
+
+fn update_launcher_items(
+    app: &AppHandle,
+    state: &AppState,
+    edit: impl FnOnce(&mut Vec<Value>) -> Result<(), String>,
+) -> Result<Vec<Value>, String> {
+    let updated = {
+        let mut items = state.launcher_items.lock().unwrap();
+        let mut updated = items.clone();
+        edit(&mut updated)?;
+        if updated == *items { return Ok(updated); }
+        storage::save_json_file("launcher.json", &json!(updated))?;
+        *items = updated.clone();
+        updated
+    };
+    // The native dock listener reads launcher_items synchronously.
+    let _ = app.emit("launcher:changed", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
 async fn launcher_add(paths:Option<Vec<String>>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<Vec<Value>,String>{
     let additions = tauri::async_runtime::spawn_blocking(move || paths.unwrap_or_default().into_iter().map(|path|{
         let mut value=system::app_item(&path)?;
         value["icon"]=json!(system::icon(&path));
         Ok(value)
     }).collect::<Result<Vec<_>,String>>()).await.map_err(|e|e.to_string())??;
-    let mut items=state.launcher_items.lock().unwrap();
-    let mut updated=items.clone();
-    for mut value in additions {if updated.iter().any(|item|item["path"]==value["path"]){continue;}value["id"]=json!(new_item_id("launcher"));updated.push(value);}
-    storage::save_json_file("launcher.json",&json!(updated))?;
-    *items=updated;let _=app.emit("launcher:changed",items.clone());Ok(items.clone())
+    update_launcher_items(&app, &state, |items| {
+        let mut keys = items.iter().filter_map(|item| item["path"].as_str().map(launcher_path_key))
+            .collect::<std::collections::HashSet<_>>();
+        for mut value in additions {
+            let Some(path) = value["path"].as_str() else { continue; };
+            if keys.insert(launcher_path_key(path)) {
+                value["id"] = json!(new_item_id("launcher"));
+                items.push(value);
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Repair older launcher entries outside the UI thread, preserving manual icons
@@ -891,24 +1191,96 @@ fn hydrate_launcher_icons(app:&AppHandle,state:&AppState) {
         if path.starts_with("http://")||path.starts_with("https://"){return None;}
         system::icon(path).map(|icon|(item["id"].clone(),path.to_owned(),icon))
     }).collect::<Vec<_>>();
-    if found.is_empty(){return;}
-    let mut items=state.launcher_items.lock().unwrap();let mut updated=items.clone();
-    for (id,path,icon) in found {
-        if let Some(item)=updated.iter_mut().find(|item|item["id"]==id&&item["path"]==path&&!item["icon"].is_string()) {item["icon"]=json!(icon);}
+    let _ = update_launcher_items(app, state, |items| {
+        for (id, path, icon) in found {
+            if let Some(item) = items.iter_mut().find(|item| item["id"] == id && item["path"] == path && !item["icon"].is_string()) {
+                item["icon"] = json!(icon);
+            }
+        }
+        Ok(())
+    });
+    queue_launcher_site_icons(app, &snapshot);
+}
+
+fn queue_launcher_site_icons(app: &AppHandle, items: &[Value]) {
+    let jobs: Vec<_> = items.iter().filter_map(|item| {
+        let source = item["icon"].as_str()?;
+        if !source.starts_with("https://") && !source.starts_with("http://") { return None; }
+        let path = item["path"].as_str()?;
+        Some((item["id"].clone(), path.to_owned(), source.to_owned()))
+    }).collect();
+    if jobs.is_empty() { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for (id, path, source) in jobs {
+            let Some(png) = launcher_icons::png_data_url(&source).await else { continue; };
+            let app = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<Arc<AppState>>();
+                update_launcher_items(&app, &state, |items| {
+                    if let Some(item) = items.iter_mut().find(|item| item["id"] == id && item["path"] == path && item["icon"] == source) {
+                        item["icon"] = json!(png);
+                    }
+                    Ok(())
+                })
+            }).await;
+        }
+    });
+}
+
+fn launcher_site_url(link: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(link).map_err(|_| "Invalid URL")?;
+    if launcher_icons::favicon_url(&url).is_none() { return Err("Launcher links must use HTTP or HTTPS".into()); }
+    Ok(url)
+}
+
+fn launcher_site_icon(icon: &Value, url: &reqwest::Url) -> Value {
+    if icon["kind"] == "auto" {
+        return json!(launcher_icons::favicon_url(url).map(|url| url.to_string()));
     }
-    if updated!=*items&&storage::save_json_file("launcher.json",&json!(updated)).is_ok(){
-        *items=updated;let _=app.emit("launcher:changed",items.clone());
-    }
+    json!(icon["data"].as_str())
 }
 
 #[tauri::command]
-fn launcher_add_link(link:Option<String>,name:Option<String>,icon:Option<Value>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<Vec<Value>,String>{let link=link.ok_or("URL is required")?;let url=reqwest::Url::parse(&link).map_err(|_|"Invalid URL")?;if !["http","https"].contains(&url.scheme()){return Err("Launcher links must use HTTP or HTTPS".into());}let mut items=state.launcher_items.lock().unwrap();items.push(json!({"id":new_item_id("link"),"path":link,"name":name.filter(|s|!s.trim().is_empty()).unwrap_or_else(||url.host_str().unwrap_or("Website").into()),"icon":icon.and_then(|v|v["data"].as_str().map(str::to_owned))}));storage::save_json_file("launcher.json",&json!(*items))?;let _=app.emit("launcher:changed",items.clone());Ok(items.clone())}
+fn launcher_add_link(link: Option<String>, name: Option<String>, icon: Option<Value>, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Value>, String> {
+    let link = link.ok_or("URL is required")?;
+    let url = launcher_site_url(&link)?;
+    let item = json!({
+        "id": new_item_id("link"),
+        "path": link,
+        "name": name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| url.host_str().unwrap_or("Website").into()),
+        "icon": icon.map(|icon| launcher_site_icon(&icon, &url))
+    });
+    let updated = update_launcher_items(&app, &state, |items| { items.push(item.clone()); Ok(()) })?;
+    queue_launcher_site_icons(&app, &[item]);
+    Ok(updated)
+}
 
 #[tauri::command]
-fn launcher_edit_link(id:Option<String>,link:Option<String>,name:Option<String>,icon:Option<Value>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<Vec<Value>,String>{let id=id.ok_or("Item ID is required")?;let link=link.ok_or("URL is required")?;let url=reqwest::Url::parse(&link).map_err(|_|"Invalid URL")?;if !["http","https"].contains(&url.scheme()){return Err("Launcher links must use HTTP or HTTPS".into());}let mut items=state.launcher_items.lock().unwrap();let item=items.iter_mut().find(|i|i["id"]==json!(id)).ok_or("Launcher item no longer exists")?;item["path"]=json!(link);if let Some(name)=name{item["name"]=json!(name);}if let Some(icon)=icon{if icon["kind"]!=json!("keep"){item["icon"]=icon["data"].clone();}}storage::save_json_file("launcher.json",&json!(*items))?;let _=app.emit("launcher:changed",items.clone());Ok(items.clone())}
+fn launcher_edit_link(id: Option<String>, link: Option<String>, name: Option<String>, icon: Option<Value>, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Value>, String> {
+    let id = id.ok_or("Item ID is required")?;
+    let link = link.ok_or("URL is required")?;
+    let url = launcher_site_url(&link)?;
+    let updated = update_launcher_items(&app, &state, |items| {
+        let item = items.iter_mut().find(|item| item["id"] == id).ok_or("Launcher item no longer exists")?;
+        item["path"] = json!(link);
+        if let Some(name) = name { item["name"] = json!(name); }
+        if let Some(icon) = icon.filter(|icon| icon["kind"] != "keep") {
+            item["icon"] = launcher_site_icon(&icon, &url);
+        }
+        Ok(())
+    })?;
+    if let Some(item) = updated.iter().find(|item| item["id"] == id) {
+        queue_launcher_site_icons(&app, std::slice::from_ref(item));
+    }
+    Ok(updated)
+}
 
 #[tauri::command]
-fn launcher_remove(id:Option<String>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<Vec<Value>,String>{let target=id.ok_or("Item ID is required")?;let mut items=state.launcher_items.lock().unwrap();items.retain(|item|item["id"].as_str()!=Some(&target));storage::save_json_file("launcher.json",&json!(*items))?;let _=app.emit("launcher:changed",items.clone());Ok(items.clone())}
+fn launcher_remove(id: Option<String>, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Value>, String> {
+    let target = id.ok_or("Item ID is required")?;
+    update_launcher_items(&app, &state, |items| { items.retain(|item| item["id"] != target); Ok(()) })
+}
 
 fn reorder_launcher_vec(items: &[Value], ids: &[String]) -> Vec<Value> {
     let mut reordered = Vec::with_capacity(items.len());
@@ -931,19 +1303,14 @@ fn reorder_launcher_vec(items: &[Value], ids: &[String]) -> Vec<Value> {
 #[tauri::command]
 fn launcher_reorder(ids:Option<Vec<String>>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<Vec<Value>,String>{
     let order = ids.ok_or("Order list is required")?;
-    let mut items = state.launcher_items.lock().unwrap();
-    let updated = reorder_launcher_vec(&items, &order);
-    storage::save_json_file("launcher.json", &json!(updated))?;
-    *items = updated;
-    let _ = app.emit("launcher:changed", items.clone());
-    Ok(items.clone())
+    update_launcher_items(&app, &state, |items| { *items = reorder_launcher_vec(items, &order); Ok(()) })
 }
 
 #[tauri::command]
 fn launcher_launch(id:Option<String>,state:tauri::State<'_, Arc<AppState>>)->Result<bool,String>{let id=id.ok_or("Item ID is required")?;let item=state.launcher_items.lock().unwrap().iter().find(|i|i["id"]==json!(id)).cloned().ok_or("Launcher item no longer exists")?;system::open_path(item["path"].as_str().ok_or("Invalid launcher path")?,false,false).map(|_|true)}
 
 #[tauri::command]
-fn launcher_link_icon(link:Option<String>)->Option<String>{let url=reqwest::Url::parse(link.as_deref()?).ok()?;Some(format!("{}://{}/favicon.ico",url.scheme(),url.host_str()?))}
+fn launcher_link_icon(link:Option<String>)->Option<String>{let url=reqwest::Url::parse(link.as_deref()?).ok()?;launcher_icons::favicon_url(&url).map(|url| url.to_string())}
 
 #[tauri::command]
 fn launcher_pick_icon()->Result<Option<String>,String>{let paths=system::pick_files()?;let Some(path)=paths.first()else{return Ok(None);};let image=image::open(path).map_err(|e|e.to_string())?.into_rgba8();capture::data_url(&image).map(Some)}
@@ -1126,7 +1493,12 @@ fn clip_delete(id:i64,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Resu
 fn clip_clear(app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<(),String>{state.clipboard_store.clear_unpinned().map_err(|e|e.to_string())?;let _=app.emit("clipboard:new",json!({"own":true,"again":true}));Ok(())}
 
 #[tauri::command]
-fn clip_current_text()->Option<String>{arboard::Clipboard::new().ok()?.get_text().ok()}
+fn clip_current_text() -> Option<String> {
+    if win::WindowManager::passive_qa() && std::env::var("WOODS_QA_LAUNCHER_CLIPBOARD").as_deref() == Ok("1") {
+        return std::fs::read_to_string(storage::get_storage_dir().join("launcher-qa-clipboard.txt")).ok();
+    }
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
 
 #[tauri::command]
 fn clip_text(id: i64, state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
@@ -1298,7 +1670,17 @@ fn theme_flip() -> bool {
 }
 
 #[tauri::command]
-fn through_toggle(app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<bool,String>{let on=!state.click_through.load(Ordering::Relaxed);win::WindowManager::set_click_through(on);state.click_through.store(on,Ordering::Relaxed);let mut settings=state.settings.lock().unwrap();settings["through"]=json!(on);storage::save_json_file("settings.json",&settings)?;let _=app.emit("settings:changed",settings.clone());Ok(on)}
+fn through_toggle(app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<bool,String>{
+    let on=!state.click_through.load(Ordering::Relaxed);
+    win::WindowManager::set_click_through(on);
+    state.click_through.store(on,Ordering::Relaxed);
+    let mut settings=state.settings.lock().unwrap();
+    settings["through"]=json!(on);
+    storage::save_json_file("settings.json",&settings)?;
+    SETTINGS_VERSION.fetch_add(1, Ordering::Relaxed);
+    let _=app.emit("settings:changed",settings.clone());
+    Ok(on)
+}
 
 #[tauri::command]
 fn auto_hide_toggle(app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
@@ -1410,12 +1792,14 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) {
     let en = lang == "en";
     let t = |ru: &'static str, english: &'static str| if en { english } else { ru };
     let Ok(open_item) = MenuItemBuilder::with_id("open", t("Открыть остров", "Open the island")).build(app) else { return; };
+    let Ok(through_item) = MenuItemBuilder::with_id("through", t("Сквозной режим: вкл / выкл", "Through mode: on / off")).build(app) else { return; };
     let Ok(settings_item) = MenuItemBuilder::with_id("settings", t("Настройки", "Settings")).build(app) else { return; };
     let Ok(updates_item) = MenuItemBuilder::with_id("updates", t("Проверить обновления", "Check for updates")).build(app) else { return; };
     let Ok(restart_item) = MenuItemBuilder::with_id("restart", t("Перезапустить остров", "Restart the island")).build(app) else { return; };
     let Ok(quit_item) = MenuItemBuilder::with_id("quit", t("Выход", "Quit")).build(app) else { return; };
     let Ok(menu) = MenuBuilder::new(app)
         .item(&open_item)
+        .item(&through_item)
         .item(&settings_item)
         .item(&updates_item)
         .separator()
@@ -1440,6 +1824,19 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) {
         })
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => restore_island_visible(app, &menu_state, true),
+            "through" => {
+                let on = !menu_state.click_through.load(Ordering::Relaxed);
+                win::WindowManager::set_click_through(on);
+                menu_state.click_through.store(on, Ordering::Relaxed);
+                let updated = {
+                    let mut settings = menu_state.settings.lock().unwrap();
+                    settings["through"] = json!(on);
+                    let _ = storage::save_json_file("settings.json", &settings);
+                    SETTINGS_VERSION.fetch_add(1, Ordering::Relaxed);
+                    settings.clone()
+                };
+                let _ = app.emit("settings:changed", updated);
+            }
             "settings" => {
                 let app_handle = app.clone();
                 let st = menu_state.clone();
@@ -1476,6 +1873,8 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) {
 
 fn finalize_background(app:&AppHandle){
  watchdog::stop(app);
+ mirror::shutdown();
+ dock::shutdown();
  appbar::stop();
  snow_surface::stop();
  phone::shutdown();
@@ -1484,7 +1883,16 @@ fn finalize_background(app:&AppHandle){
 }
 
 #[tauri::command]
-fn restart_island(app:AppHandle)->bool{finalize_background(&app);app.restart()}
+fn restart_island(app: AppHandle) -> bool {
+    if let Err(error) = watchdog::spawn_replacement() {
+        app_log(&format!("Island restart failed: {error}"));
+        let _ = app.emit("island:warn", error);
+        return false;
+    }
+    finalize_background(&app);
+    app.exit(0);
+    true
+}
 
 #[tauri::command]
 async fn update_check(app:AppHandle)->Result<Option<Value>,String>{updates::check(app).await}
@@ -1661,6 +2069,21 @@ fn capture_start(mode:Option<String>,app:AppHandle,state:tauri::State<'_, Arc<Ap
 static OVERLAY_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static OVERLAY_LEAVE: std::sync::Mutex<Option<(u64, std::sync::mpsc::Sender<()>)>> = std::sync::Mutex::new(None);
 
+fn suspend_hidden_webview(app: &AppHandle, label: &str) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+    use windows_core_webview::Interface;
+    if let Some(view) = app.get_webview(label) {
+        let _ = view.with_webview(|platform| unsafe {
+            if let Ok(core) = platform.controller().CoreWebView2() {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core3.TrySuspend(&handler);
+                }
+            }
+        });
+    }
+}
+
 fn hide_overlay_cleanly(app: &AppHandle) {
     let Some(overlay) = app.get_webview_window("overlay") else { return; };
     if overlay.is_visible().unwrap_or(false) {
@@ -1676,6 +2099,7 @@ fn hide_overlay_cleanly(app: &AppHandle) {
     if !win::WindowManager::passive_qa() {
         let _ = overlay.set_focusable(false);
     }
+    suspend_hidden_webview(app, "overlay");
 }
 
 #[tauri::command]
@@ -1973,15 +2397,163 @@ fn register_hotkeys(app:&AppHandle,settings:&Value)->Vec<String>{
 fn handle_hotkey(app:&AppHandle,key:&str){let state=app.state::<Arc<AppState>>();match key{
  "hotkeyAutoHide"=>{if let Err(error)=auto_hide_toggle(app.clone(),state){let _=app.emit("island:warn",error);}},
  "hotkeyFullscreen"=>{let on=!state.settings.lock().unwrap()["hideInFullscreen"].as_bool().unwrap_or(true);let _=settings_set(Some(json!({"hideInFullscreen":on})),app.clone(),state);},
- "hotkeyPalette"=>{take_focus(app.clone());let _=app.emit("island:palette",());},"hotkeyToggle"=>{let _=app.emit("island:toggle",json!({}));},"hotkeyClipboard"=>{let _=app.emit("island:toggle",json!({"tab":"clipboard"}));},"hotkeyChat"=>{let _=app.emit("island:toggle",json!({"tab":"chat"}));},
+ "hotkeyPalette"=>{if state.click_through.load(Ordering::Relaxed){let _=through_toggle(app.clone(),state.clone());}take_focus(app.clone());let _=app.emit("island:palette",());},"hotkeyToggle"=>{let _=app.emit("island:toggle",json!({}));},"hotkeyClipboard"=>{let _=app.emit("island:toggle",json!({"tab":"clipboard"}));},"hotkeyChat"=>{let _=app.emit("island:toggle",json!({"tab":"chat"}));},
  "hotkeyArea"|"hotkeyScreen"|"hotkeyOcr"|"hotkeyQr"|"hotkeyColor"|"hotkeyRecord"=>{let mode=match key{"hotkeyScreen"=>"screen","hotkeyOcr"=>"ocr","hotkeyQr"=>"qr","hotkeyColor"=>"color","hotkeyRecord"=>"record",_=>"area"};let _=capture_start(Some(mode.into()),app.clone(),state);},
  "hotkeyPlainPaste"=>{if let Some(text)=clip_current_text(){let _=clipboard::paste_to_focused_window(&text);}},"hotkeyMic"=>{let _=audio::toggle_mute(true);},"hotkeyThrough"=>{let _=through_toggle(app.clone(),state);},"hotkeyTheme"=>{let mut settings=state.settings.lock().unwrap();let next=if settings["theme"]==json!("dark"){"light"}else{"dark"};settings["theme"]=json!(next);let _=storage::save_json_file("settings.json",&settings);let _=app.emit("settings:changed",settings.clone());},
  "hotkeyMediaPill"=>{let mut settings=state.settings.lock().unwrap();let kinds=["normal","title","player","lyrics"];let current=settings["mediaPill"].as_str().unwrap_or("normal");let next=kinds[(kinds.iter().position(|s|*s==current).unwrap_or(0)+1)%kinds.len()];settings["mediaPill"]=json!(next);let _=storage::save_json_file("settings.json",&settings);let _=app.emit("settings:changed",settings.clone());},
  "hotkeyDictate"=>{let _=speech::toggle(app.clone(),state.settings.lock().unwrap().clone(),None);},
  "hotkeyVoiceCommand"=>{if let Err(error)=speech::toggle(app.clone(),state.settings.lock().unwrap().clone(),Some("command".into())){let _=app.emit("dictation:error",error);}},
  "hotkeyVpn"=>{let app=app.clone();tauri::async_runtime::spawn(async move{let _=vpn_toggle_now(app).await;});},
+ "hotkeyVpn2"=>{let app=app.clone();tauri::async_runtime::spawn(async move{if let Err(error)=vpn_toggle_second().await{let _=app.emit("island:warn",error);}});},
  "hotkeyWebAi"=>{let _=webai::open(app,None);},
  _=>{let _=app.emit("island:warn","This shortcut integration is unavailable");}}}
+
+#[tauri::command]
+async fn recent_captures(limit: Option<u32>, state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Value>, String> {
+    let settings = state.settings.lock().unwrap().clone();
+    let lim = limit.unwrap_or(8) as usize;
+    tauri::async_runtime::spawn_blocking(move || capture::recent(&settings, lim))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn capture_copy(path: String, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    let settings = state.settings.lock().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || capture::copy_recent(&settings, std::path::Path::new(&path)))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn calendar_list() -> Vec<Value> { calendar::list_all() }
+
+#[tauri::command]
+fn calendar_upsert(event: Value, app: AppHandle) -> Result<Vec<Value>, String> {
+    let all = calendar::upsert_local(event)?;
+    let _ = app.emit("calendar:update", &all);
+    Ok(all)
+}
+
+#[tauri::command]
+fn calendar_remove(id: String, app: AppHandle) -> Result<Vec<Value>, String> {
+    let all = calendar::remove_local(&id)?;
+    let _ = app.emit("calendar:update", &all);
+    Ok(all)
+}
+
+#[tauri::command]
+async fn calendar_sync(app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Value>, String> {
+    let feeds: Vec<String> = state.settings.lock().unwrap()["calendarFeeds"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let all = calendar::sync_feeds(&feeds).await?;
+    let _ = app.emit("calendar:update", &all);
+    Ok(all)
+}
+
+#[tauri::command]
+fn call_status() -> Value { calls::snapshot() }
+
+#[tauri::command]
+fn call_focus() -> bool { calls::focus_call_window() }
+
+#[tauri::command]
+fn plugins_list(state: tauri::State<'_, Arc<AppState>>) -> Vec<Value> {
+    let disabled: Vec<String> = state.settings.lock().unwrap()["pluginsDisabled"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    plugins::list(&disabled)
+}
+
+#[tauri::command]
+fn plugins_toggle(id: String, enabled: bool, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Vec<Value> {
+    let mut disabled: Vec<String> = state.settings.lock().unwrap()["pluginsDisabled"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    disabled.retain(|x| !x.eq_ignore_ascii_case(&id));
+    if !enabled { disabled.push(id); }
+    let _ = settings_set(Some(json!({"pluginsDisabled": disabled})), app, state.clone());
+    plugins_list(state)
+}
+
+#[tauri::command]
+fn plugins_run(plugin_id: String, command_id: String, state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let disabled: Vec<String> = state.settings.lock().unwrap()["pluginsDisabled"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    plugins::run_command(&plugin_id, &command_id, &disabled)
+}
+
+#[tauri::command]
+fn plugins_open_dir() -> Result<bool, String> {
+    plugins::ensure_sample_readme();
+    system::open_path(&plugins::plugins_dir().to_string_lossy(), false, false).map(|_| true)
+}
+
+#[tauri::command]
+fn plugins_create_sample() -> Result<bool, String> {
+    plugins::create_sample().map(|()| true)
+}
+
+#[tauri::command]
+async fn vpn_toggle_second() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(network::toggle_second_vpn)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn hotkey_conflict_owners(state: tauri::State<'_, Arc<AppState>>) -> Vec<Value> {
+    let errors = state.hotkey_errors.lock().unwrap().clone();
+    let procs = telemetry::running_processes();
+    let known: &[(&str, &[(&str, &str)])] = &[
+        ("alt+space", &[("powertoys.powerlauncher.exe", "PowerToys Run"), ("flow.launcher.exe", "Flow Launcher"), ("utools.exe", "uTools"), ("everything.exe", "Everything")]),
+        ("printscreen", &[("screenclippinghost.exe", "Windows Snipping Tool"), ("snippingtool.exe", "Windows Snipping Tool"), ("sharex.exe", "ShareX"), ("lightshot.exe", "Lightshot"), ("flameshot.exe", "Flameshot")]),
+        ("ctrl+alt+s", &[("sharex.exe", "ShareX"), ("greenshot.exe", "Greenshot"), ("flameshot.exe", "Flameshot")]),
+        ("ctrl+alt+v", &[("ditto.exe", "Ditto Clipboard"), ("copyq.exe", "CopyQ")]),
+        ("ctrl+alt+r", &[("nvidia overlay.exe", "NVIDIA App / ShadowPlay"), ("obs64.exe", "OBS Studio"), ("radeonsoftware.exe", "AMD Adrenalin")]),
+    ];
+    errors.into_iter().map(|err| {
+        let lower = err.to_lowercase();
+        let mut candidates = Vec::new();
+        for (combo, apps) in known {
+            if lower.contains(combo) {
+                for (exe, label) in *apps {
+                    if procs.contains(*exe) {
+                        candidates.push(*label);
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            for (exe, label) in [("powertoys.exe", "PowerToys"), ("sharex.exe", "ShareX"), ("autohotkey.exe", "AutoHotkey"), ("autohotkey64.exe", "AutoHotkey"), ("nvidia overlay.exe", "NVIDIA Overlay")] {
+                if procs.contains(exe) { candidates.push(label); }
+            }
+        }
+        json!({"error": err, "likelyOwners": candidates})
+    }).collect()
+}
+
+#[tauri::command]
+fn resolved_position_mode() -> String {
+    win::WindowManager::resolved_anchor().to_owned()
+}
 fn play_chime(sound:Option<&str>)->bool{if let Some(path)=sound.filter(|s|!s.is_empty()){let path:Vec<u16>=path.encode_utf16().chain(Some(0)).collect();unsafe{windows::Win32::Media::Audio::PlaySoundW(windows::core::PCWSTR(path.as_ptr()),None,windows::Win32::Media::Audio::SND_ASYNC|windows::Win32::Media::Audio::SND_FILENAME).as_bool()}}else{unsafe{windows::Win32::Media::Audio::PlaySoundW(windows::core::w!("SystemNotification"),None,windows::Win32::Media::Audio::SND_ASYNC|windows::Win32::Media::Audio::SND_ALIAS).as_bool()}}}
 
 #[tauri::command]
@@ -1990,6 +2562,9 @@ fn window_diagnostics(snapshot:Option<bool>,state:tauri::State<'_, Arc<AppState>
     let Some(handle) = handle else { return Value::Null; };
     let hwnd = HWND(handle as _);
     let mut diagnostics = win::WindowManager::diagnostics(hwnd);
+    if mirror::passive_frame_qa() {
+        diagnostics["mirrorFrame"] = mirror::frame_diagnostics().unwrap_or(Value::Null);
+    }
     if snapshot.unwrap_or(false) {
         if let Some(rect) = win::WindowManager::get_window_rect(hwnd) {
             match capture::screenshot(rect).and_then(|image| capture::data_url(&image)) {
@@ -2083,6 +2658,7 @@ pub fn run() {
     }
     audio::configure(&loaded_settings);
     media::configure(&loaded_settings);
+    music_bridge::configure(loaded_settings["sefirahBridge"].as_bool().unwrap_or(true));
     network::configure_vpn(&loaded_settings);
     agents::configure(loaded_settings["agentsAsk"]!=false);
     let mut browser_args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
@@ -2117,7 +2693,7 @@ pub fn run() {
         is_tall: AtomicBool::new(false),
         is_tucked: AtomicBool::new(false),
         is_hidden: AtomicBool::new(false),
-        click_through: AtomicBool::new(false),
+        click_through: AtomicBool::new(loaded_settings["through"].as_bool().unwrap_or(false)),
         clipboard_store,
         settings: std::sync::Mutex::new(loaded_settings),
         settings_target: std::sync::Mutex::new(None),
@@ -2179,6 +2755,17 @@ pub fn run() {
                     }
                     watchdog::start(app.handle().clone(), hwnd_val);
                     snow_surface::start(app.handle().clone(),state_clone.clone());
+                    mirror::start();
+                    let dock_app = app.handle().clone();
+                    let dock_state = state_clone.clone();
+                    dock::start(Arc::new(move || {
+                        restore_island_visible(&dock_app, &dock_state, true);
+                    }));
+                    let dock_l_app = app.handle().clone();
+                    let dock_l_state = state_clone.clone();
+                    app.listen("launcher:changed", move |_| {
+                        let _ = apply_island_geometry(&dock_l_app, &dock_l_state);
+                    });
                     appbar::start(app.handle().clone(),state_clone.clone(),apply_island_geometry);
                     if !win::WindowManager::passive_qa() {
                         setup_tray(app.handle(), state_clone.clone());
@@ -2198,6 +2785,9 @@ pub fn run() {
                             let _ = win_clone.hide();
                         }
                     });
+                    if !w.is_visible().unwrap_or(false) {
+                        suspend_hidden_webview(app.handle(), win_label);
+                    }
                 }
             }
             if !(win::WindowManager::passive_qa() && std::env::var("WOODS_QA_SKIP_CLIPBOARD").as_deref()==Ok("1")) {
@@ -2208,6 +2798,8 @@ pub fn run() {
             start_update_monitor(app.handle().clone(), state_clone.clone());
             notifications::start(app.handle().clone(), state_clone.clone());
             telemetry::start(app.handle().clone(), state_clone.clone());
+            calendar::start(app.handle().clone(), state_clone.clone());
+            calls::start(app.handle().clone(), state_clone.clone());
             peripherals::start(app.handle().clone(), state_clone.clone());
             network::start_controls_monitor(app.handle().clone(), state_clone.clone());
             system_load::start(app.handle().clone(),state_clone.clone());
@@ -2276,6 +2868,7 @@ pub fn run() {
             phone_firewall,
             launcher_list,
             launcher_add,
+            launcher_pick_paths,
             launcher_add_link,
             launcher_edit_link,
             launcher_remove,
@@ -2355,6 +2948,22 @@ pub fn run() {
             open_settings,
             open_path,
             open_captures,
+            recent_captures,
+            capture_copy,
+            calendar_list,
+            calendar_upsert,
+            calendar_remove,
+            calendar_sync,
+            call_status,
+            call_focus,
+            plugins_list,
+            plugins_toggle,
+            plugins_run,
+            plugins_open_dir,
+            plugins_create_sample,
+            vpn_toggle_second,
+            hotkey_conflict_owners,
+            resolved_position_mode,
             run_shell,
             quit,
             restart_island,

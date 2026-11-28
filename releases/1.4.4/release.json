@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "productId": "woods-island",
+  "version": "1.4.4",
+  "githubNotes": "# Woods Island 1.4.4\n\n- **Пилюля и мониторы.** Положение сверху, снизу, у панели задач или автоматически. Нижняя пилюля раскрывается вверх. На остальных мониторах при раскрытии сохраняется компактная пилюля с родным шрифтом и оформлением.\n- **Лаунчер и боковой док.** Поиск приложений и ярлыков по кнопке «+», вставка названий и ссылок через Ctrl+V. Док выезжает с выбранной стороны экрана, а значки сайтов загружаются после сохранения ярлыка.\n- **Буфер и заметки.** Галерея снимков с прокручиваемой сеткой, крупным предпросмотром, фильтрами, навигацией с клавиатуры и копированием изображения или пути. Исправлен фокус заметок, из пунктов чек-листа можно запускать таймеры.\n- **Календарь и интеграции.** Быстрый выбор месяца и года, повестка, локальные события и подписки ICS. Добавлены карточка активного звонка, команды локальных плагинов в Alt+Space и второй VPN с отдельным хоткеем.\n- **Музыка, загрузки и телефон.** Исправлены пропажа играющего трека и обновление обложки после смены песни. Улучшено распознавание загрузок Steam и браузеров. Phone QR восстанавливает связь с известным устройством на прежнем адресе и запрашивает подтверждение после отключения на ПК.\n- **Оформление.** Снег покрывает всю верхнюю дугу, лампочки гирлянды светятся поверх него. Обновлены лисичка, тыква, оттенки персонажей и отрисовка жидкой пилюли.\n\n---\n\n- **Pill and monitors.** Choose top, bottom, taskbar, or automatic placement. The bottom pill expands upward. Other monitors keep a compact pill with the original typography and styling.\n- **Launcher and side dock.** Search for Windows apps and shortcuts from the plus button and paste names or URLs with Ctrl+V. The dock slides in from the chosen edge, and site icons load after the shortcut saves.\n- **Clipboard and Notes.** Browse recent captures in a scrollable grid with a large preview, filters, keyboard navigation, and actions to copy the image or path. Notes keep keyboard focus, and checklist items can start named timers.\n- **Calendar and integrations.** Jump to a month or year, browse the agenda, add local events, and subscribe to ICS feeds. Added an active-call card, local plugin commands in Alt+Space, and a second VPN shortcut.\n- **Media, downloads, and phone.** Fixed disappearing tracks and delayed artwork after track changes. Improved Steam and browser download detection. Phone QR reconnects known devices at the same address and requests approval after a desktop disconnect.\n- **Appearance.** Snow covers the entire crown and the garland bulbs glow above it. Refreshed the fox, pumpkin, character tints, and liquid pill rendering.\n",
+  "updaterNotes": "Выдвижной док, галерея снимков, календарь, несколько мониторов и исправления музыки. / Side dock, capture gallery, calendar, multiple monitors, and media fixes.",
+  "site": {
+    "seoDescription": "Woods Island {{version}} для Windows с выдвижным доком, календарём ICS и музыкой в пилюле.",
+    "summary": {
+      "ru": "{{version}} · выдвижной док, календарь ICS, несколько мониторов и Phone QR.",
+      "en": "{{version}} · launcher dock, ICS calendar, multiple monitors and Phone QR."
+    },
+    "groups": [
+      {
+        "id": "island-and-dock",
+        "icon": "appearance",
+        "title": { "ru": "Остров и док", "en": "Island and dock" },
+        "items": [
+          {
+            "ru": ["Выбор положения пилюли, копии на нескольких мониторах и боковой док с ярлыками лаунчера."],
+            "en": ["Island placement, mirror pills on multiple monitors and a side dock with launcher pins."]
+          },
+          {
+            "ru": ["Кнопка «+» открывает поиск по приложениям и ярлыкам Windows. Enter добавляет выбранный ярлык."],
+            "en": ["The plus button opens Windows app and shortcut search. Press Enter to add the selected shortcut."]
+          },
+          {
+            "ru": ["Снежная шапка покрывает верхнюю дугу целиком. Лампы светятся на снегу, а провод уходит под него."],
+            "en": ["The snow cap covers the entire crown. The bulbs glow above the snow, and the wire runs under it."]
+          }
+        ]
+      },
+      {
+        "id": "calendar-and-connections",
+        "icon": "connections",
+        "title": { "ru": "Календарь и подключения", "en": "Calendar and connections" },
+        "items": [
+          {
+            "ru": ["Календарь с локальными событиями и ICS, галерея снимков с крупным предпросмотром и пример локального плагина."],
+            "en": ["Calendar with local events and ICS feeds, a capture gallery with a large preview, and a local plugin example."]
+          },
+          {
+            "ru": ["Исправления треков и обложек. Phone QR запоминает подтверждённое подключение в профиле телефона."],
+            "en": ["Media track and artwork fixes. Phone QR remembers an approved connection in the phone profile."]
+          }
+        ]
+      }
+    ],
+    "updateInstructions": {
+      "ru": "Для обновления Portable закрой Woods Island через меню в трее, затем замени исполняемый файл.",
+      "en": "To update Portable, close Woods Island from the tray before replacing the executable."
+    },
+    "extra": { "ru": "Woods Island для Windows 10 и 11.", "en": "Woods Island for Windows 10 and 11." },
+    "faqUpdate": {
+      "ru": "Установщик сохраняет настройки приложения. Для Portable сначала закрой запущенный остров.",
+      "en": "Setup keeps application preferences. For Portable, close the running island first."
+    },
+    "history": []
+  }
+}

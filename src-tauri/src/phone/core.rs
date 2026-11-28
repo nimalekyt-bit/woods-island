@@ -9,8 +9,8 @@ pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 pub const MAX_TEXT: u64 = 64 * 1024;
 pub const LINK_TTL: Duration = Duration::from_secs(10 * 60);
 pub const PAIR_TTL: Duration = Duration::from_secs(2 * 60);
-pub const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-pub const IDLE_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+pub const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub const IDLE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Debug)]
 pub struct Request {
@@ -173,7 +173,7 @@ impl Authentication {
                 device,
                 capability,
                 expires: now + ttl,
-                seen: now,
+                seen: now - Duration::from_secs(8),
             }),
             epoch: 1,
         }

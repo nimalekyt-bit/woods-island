@@ -1,6 +1,20 @@
 // Lucide icon geometry, ISC license; see THIRD_PARTY_NOTICES.md.
 import { React } from "../react";
 import { n as createIcon } from "../compat/shared.js";
+export const CalendarDays = createIcon({name:"calendar-days",size:24,node:[
+  ["rect",{x:3,y:5,width:18,height:16,rx:2,key:"outline"}],
+  ["path",{d:"M3 10h18M8 3v4m8-4v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01",key:"days"}]
+]});
+export const Images = createIcon({name:"images",size:24,node:[
+  ["rect",{x:6,y:3,width:15,height:15,rx:2,key:"outline"}],
+  ["path",{d:"M3 7v12a2 2 0 0 0 2 2h12M6 15l4-4 4 4 3-3 4 4",key:"landscape"}],
+  ["circle",{cx:16,cy:8,r:1,key:"sun"}]
+]});
+export const ChevronLeft = createIcon({name:"chevron-left",size:24,node:[["path",{d:"m15 18-6-6 6-6",key:"left"}]]});
+export const Plus = createIcon({name:"plus",size:24,node:[["path",{d:"M12 5v14M5 12h14",key:"plus"}]]});
+export const Trash2 = createIcon({name:"trash-2",size:24,node:[
+  ["path",{d:"M3 6h18m-2 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m4 0V3h6v3m-5 4v7m4-7v7",key:"trash"}]
+]});
 export const PanelsTopLeft = createIcon({name:"panels-top-left",size:24,node:[
   ["rect", {width:"18",height:"18",x:"3",y:"3",rx:"2",key:"afitv7"}],
   ["path", {d:"M3 9h18",key:"1pudct"}],
@@ -185,6 +199,9 @@ export const Camera = createIcon({name:"camera",size:24,node:[
 export const SearchIcon = createIcon({name:"search",size:24,node:[
   ["circle",{cx:"11",cy:"11",r:"8",key:"sr1"}],
   ["path",{d:"m21 21-4.3-4.3",key:"sr2"}]
+]});
+export const FolderOpen = createIcon({name:"folder-open",size:24,node:[
+  ["path",{d:"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2",key:"folder"}],
 ]});
 export const XIcon = createIcon({name:"x",size:24,node:[
   ["path",{d:"M18 6 6 18",key:"x1"}],

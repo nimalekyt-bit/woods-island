@@ -88,6 +88,13 @@ impl ComApartment {
         status.ok().map_err(|e| e.to_string())?;
         Ok(Self(true))
     }
+
+    pub fn sta() -> Result<Self, String> {
+        use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok().map_err(|error| error.to_string())?;
+        Ok(Self(true))
+    }
 }
 impl Drop for ComApartment {
     fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() }; } }

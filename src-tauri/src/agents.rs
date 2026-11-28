@@ -49,6 +49,8 @@ fn provider_dir(provider: &str) -> PathBuf {
     let variable = match provider {
         "claude" => "WOODS_ISLAND_CLAUDE_DIR",
         "codex" => "WOODS_ISLAND_CODEX_DIR",
+        "hermes" => "WOODS_ISLAND_HERMES_DIR",
+        "deepseek" => "WOODS_ISLAND_DEEPSEEK_DIR",
         _ => "WOODS_ISLAND_OPENCODE_DIR",
     };
     if let Some(path) = std::env::var_os(variable) {
@@ -75,6 +77,8 @@ fn provider_dir(provider: &str) -> PathBuf {
     match provider {
         "claude" => home().join(".claude"),
         "codex" => home().join(".codex"),
+        "hermes" => home().join(".hermes"),
+        "deepseek" => home().join(".deepseek-harness"),
         _ => home().join(".config/opencode"),
     }
 }
@@ -202,7 +206,25 @@ pub fn connections() -> Value {
             _ => "off",
         }
     };
-    json!({"claude":claude,"codex":codex,"opencode":opencode})
+    let hermes_dir = provider_dir("hermes");
+    let hermes = if !hermes_dir.is_dir() {
+        "missing"
+    } else {
+        let commands = hook_commands("hermes", CLAUDE_EVENTS).ok();
+        config_json(&hermes_dir.join("hooks.json"))
+            .map(|config| hooks::status(&config, commands.as_ref(), &script_path(), CLAUDE_EVENTS))
+            .unwrap_or("off")
+    };
+    let deepseek_dir = provider_dir("deepseek");
+    let deepseek = if !deepseek_dir.is_dir() {
+        "missing"
+    } else {
+        let commands = hook_commands("deepseek", CLAUDE_EVENTS).ok();
+        config_json(&deepseek_dir.join("hooks.json"))
+            .map(|config| hooks::status(&config, commands.as_ref(), &script_path(), CLAUDE_EVENTS))
+            .unwrap_or("off")
+    };
+    json!({"claude":claude,"codex":codex,"opencode":opencode,"hermes":hermes,"deepseek":deepseek})
 }
 
 pub fn connect(agent: &str, on: bool, beside: bool) -> Result<Value, String> {
@@ -316,6 +338,34 @@ pub fn connect(agent: &str, on: bool, beside: bool) -> Result<Value, String> {
                     }
                     return Err(error);
                 }
+            }
+        }
+        "hermes" | "deepseek" => {
+            let folder = provider_dir(agent);
+            if !folder.is_dir() {
+                fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            }
+            let path = folder.join("hooks.json");
+            let mut config = config_json(&path)?;
+            let before = config.clone();
+            let commands = if on {
+                hook_commands(agent, CLAUDE_EVENTS)?
+            } else {
+                HashMap::new()
+            };
+            hooks::mutate(
+                &mut config,
+                on,
+                CLAUDE_EVENTS,
+                &commands,
+                &script_path(),
+                agent,
+            )?;
+            if config != before {
+                save_config(
+                    &path,
+                    &serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?,
+                )?;
             }
         }
         "opencode" => {

@@ -1,6 +1,7 @@
 import { i as getJsxRuntime } from '../compat/shared.js'; const jsxRuntime=getJsxRuntime();
 import { O as u } from '../compat/shared.js';
 import { React as ReactRuntime } from '../react';
+import { focusInputAfterActivation } from '../island/input-focus';
 import { jC as jC } from '../vendor/editor.js';
 import { H as o } from '../compat/shared.js';
 import { n as E } from '../compat/shared.js';
@@ -417,7 +418,8 @@ function $O({ editor: e }) {
 }
 function ek({ text: e, onChange: t, placeholder: n, footer: r }) {
   let i = (0, ReactRuntime.useRef)(e),
-    a = (0, ReactRuntime.useRef)(t);
+    a = (0, ReactRuntime.useRef)(t),
+    activation = (0, ReactRuntime.useRef)(null);
   a.current = t;
   let o = FC({
     extensions: [
@@ -440,7 +442,7 @@ function ek({ text: e, onChange: t, placeholder: n, footer: r }) {
     content: Vc(e),
     editorProps: {
       attributes: {
-        class: `note-editor scroll-none h-full overflow-y-auto rounded-2xl bg-tile p-3.5 text-[13px] leading-relaxed text-ink outline-none [overflow-wrap:anywhere] focus:bg-tile-hover`,
+        class: `note-editor scroll-none h-full overflow-y-auto rounded-2xl bg-tile p-3.5 text-[13px] leading-relaxed text-ink outline-none [overflow-wrap:anywhere]`,
         spellcheck: `true`,
         lang: `ru`,
         "data-note-editor": ``,
@@ -451,6 +453,20 @@ function ek({ text: e, onChange: t, placeholder: n, footer: r }) {
       ((i.current = t), a.current(t));
     },
   });
+  const activate = () => {
+    if (!o || o.isDestroyed) return;
+    activation.current?.();
+    activation.current = focusInputAfterActivation(
+      () => o.isDestroyed ? null : o.view.dom,
+      () => u.takeFocus(),
+      null,
+    );
+  };
+  (0, ReactRuntime.useEffect)(() => {
+    if (!o) return;
+    activate();
+    return () => activation.current?.();
+  }, [o]);
   return (
     (0, ReactRuntime.useEffect)(() => {
       o && e !== i.current && ((i.current = e), o.commands.setContent(Vc(e), { emitUpdate: !1 }));
@@ -459,7 +475,9 @@ function ek({ text: e, onChange: t, placeholder: n, footer: r }) {
       children: [
         (0, jsxRuntime.jsx)(`div`, {
           className: `min-h-0 flex-1`,
-          onMouseDown: () => void u.takeFocus(),
+          onPointerDownCapture: (event) => {
+            if (event.button === 0 && !document.hasFocus()) activate();
+          },
           children: (0, jsxRuntime.jsx)(OC, { editor: o, className: `h-full` }),
         }),
         (0, jsxRuntime.jsxs)(`div`, {

@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos,
     GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SM_CXSCREEN,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_ACCEPTFILES, WS_EX_NOACTIVATE,
+    WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_ACCEPTFILES, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
     WS_POPUP, WS_THICKFRAME,
 };
@@ -27,6 +27,99 @@ const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCPAINT: u32 = 0x0085;
 const WM_NCACTIVATE: u32 = 0x0086;
 const WM_DPICHANGED: u32 = 0x02E0;
+const WM_INPUTLANGCHANGEREQUEST: u32 = 0x0050;
+
+static TASKBAR_CREATED_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static RESOLVED_ANCHOR: Mutex<&'static str> = Mutex::new("top");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorMode {
+    Top,
+    Bottom,
+    Taskbar,
+    Auto,
+}
+
+impl AnchorMode {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "bottom" => Self::Bottom,
+            "taskbar" => Self::Taskbar,
+            "auto" => Self::Auto,
+            _ => Self::Top,
+        }
+    }
+}
+
+fn find_monitor_taskbar(mon_left: i32, mon_top: i32, mon_right: i32, mon_bottom: i32) -> Option<(RECT, bool)> {
+    use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, IsWindowVisible};
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) };
+    let autohide = (state as u32 & ABS_AUTOHIDE) != 0;
+
+    struct Search {
+        ml: i32, mt: i32, mr: i32, mb: i32,
+        found: Option<RECT>,
+    }
+    unsafe extern "system" fn enum_proc(hwnd: HWND, param: LPARAM) -> BOOL {
+        let s = &mut *(param.0 as *mut Search);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut cls = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut cls);
+        if len <= 0 {
+            return BOOL(1);
+        }
+        let name = String::from_utf16_lossy(&cls[..len as usize]);
+        if name != "Shell_TrayWnd" && name != "Shell_SecondaryTrayWnd" {
+            return BOOL(1);
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() {
+            let cx = (r.left + r.right) / 2;
+            let cy = (r.top + r.bottom) / 2;
+            if cx >= s.ml && cx < s.mr && cy >= s.mt && cy < s.mb {
+                s.found = Some(r);
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut search = Search { ml: mon_left, mt: mon_top, mr: mon_right, mb: mon_bottom, found: None };
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM((&mut search as *mut Search) as isize));
+    }
+    search.found.map(|r| (r, autohide))
+}
+
+fn resolve_anchor_for_monitor(mode: AnchorMode, mon_top: i32, taskbar: Option<(RECT, bool)>) -> &'static str {
+    match mode {
+        AnchorMode::Top => "top",
+        AnchorMode::Bottom => "bottom",
+        AnchorMode::Taskbar => {
+            if let Some((r, _)) = taskbar {
+                if (r.right - r.left) >= (r.bottom - r.top) {
+                    return "taskbar";
+                }
+            }
+            "bottom"
+        }
+        AnchorMode::Auto => {
+            // Stay at top by default; automatically flip to bottom if user placed Windows taskbar at the top edge.
+            if let Some((r, autohide)) = taskbar {
+                if !autohide && (r.right - r.left) >= (r.bottom - r.top) && r.top <= mon_top + 4 {
+                    return "bottom";
+                }
+            }
+            "top"
+        }
+    }
+}
 
 const HTTRANSPARENT: isize = -1;
 const HTCLIENT: isize = 1;
@@ -109,10 +202,11 @@ static CURRENT_BOUNDS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static VISUAL_BOUNDS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 // Physical geometry before transparent attachment overscan; never feeds chat sizing.
 static BASE_CANVAS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+static BOTTOM_CANVAS_LIMIT: Mutex<Option<i32>> = Mutex::new(None);
 static CANVAS_OVERSCAN: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 static ATTACHMENT_INSETS: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
-static HOVER_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+static HOVER_PASSTHROUGH: AtomicBool = AtomicBool::new(true);
 static APPLIED_TRANSPARENT: AtomicBool = AtomicBool::new(false);
 static KEYBOARD_FOCUS_GUARD_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ISLAND_HWND: Mutex<isize> = Mutex::new(0);
@@ -231,6 +325,14 @@ unsafe extern "system" fn island_subclass_proc(
     _id: usize,
     _ref_data: usize,
 ) -> LRESULT {
+    let tb_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
+    if tb_msg != 0 && msg == tb_msg {
+        DPI_DIRTY.store(true, Ordering::Release);
+        if let Ok(mut guard) = PAGE_FACTOR.try_lock() { *guard = None; }
+        if let Ok(mut guard) = CURRENT_BOUNDS.try_lock() { *guard = None; }
+        if let Ok(mut guard) = VISUAL_BOUNDS.try_lock() { *guard = None; }
+        if let Ok(mut guard) = BASE_CANVAS.try_lock() { *guard = None; }
+    }
     match msg {
         WM_DPICHANGED | WM_DISPLAYCHANGE => {
             // Invalidate cached physical geometry immediately on 4K/high-DPI scale switches
@@ -347,7 +449,15 @@ impl WindowManager {
                 );
             }
             let fg = GetForegroundWindow();
+            if fg == hwnd {
+                return;
+            }
             let fg_tid = if !fg.0.is_null() { GetWindowThreadProcessId(fg, None) } else { 0 };
+            let fg_hkl = if fg_tid != 0 {
+                windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(fg_tid)
+            } else {
+                windows::Win32::UI::Input::KeyboardAndMouse::HKL::default()
+            };
             let cur_tid = GetCurrentThreadId();
             let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
             let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
@@ -359,6 +469,19 @@ impl WindowManager {
             let _ = SetFocus(hwnd);
             if attached {
                 let _ = AttachThreadInput(fg_tid, cur_tid, false);
+            }
+            // Preserve the user's active keyboard layout after detaching from fullscreen game threads (#88).
+            if !fg_hkl.0.is_null() {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ActivateKeyboardLayout(
+                    fg_hkl,
+                    windows::Win32::UI::Input::KeyboardAndMouse::ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0),
+                );
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    hwnd,
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(fg_hkl.0 as isize),
+                );
             }
         }
     }
@@ -510,46 +633,91 @@ impl WindowManager {
         }
     }
 
+    pub fn resolved_anchor() -> &'static str {
+        *RESOLVED_ANCHOR.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Geometry uses physical pixels; monitor selection is provided by Tauri's real inventory.
     pub fn position_on_monitor(hwnd: HWND, left: i32, top: i32, width: i32, height: i32, scale: f64, zoom: f64, offset_x: i32, below_taskbar: bool, tall: bool) {
+        Self::position_on_monitor_anchored(hwnd, left, top, width, height, scale, zoom, offset_x, below_taskbar, tall, "top");
+    }
+
+    pub fn position_on_monitor_anchored(hwnd: HWND, left: i32, top: i32, width: i32, height: i32, scale: f64, zoom: f64, offset_x: i32, below_taskbar: bool, tall: bool, position_mode: &str) -> &'static str {
         unsafe {
             let probe = POINT { x: left + width / 2, y: top + 10.min(height.max(1) / 2) };
             let monitor = MonitorFromPoint(probe, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let (mon_h, work_top, dock_top) = if GetMonitorInfoW(monitor, &mut info).as_bool()
+            let (mon_h, work_top, work_bottom, dock_top) = if GetMonitorInfoW(monitor, &mut info).as_bool()
                 && info.rcMonitor.left == left
                 && info.rcMonitor.top == top
             {
                 let h = (info.rcMonitor.bottom - info.rcMonitor.top).max(1);
-                (h, info.rcWork.top, crate::appbar::dock_top(left, top))
+                (h, info.rcWork.top, info.rcWork.bottom, crate::appbar::dock_top(left, top))
             } else {
-                (height.max(1), top, crate::appbar::dock_top(left, top))
+                (height.max(1), top, top + height.max(1), crate::appbar::dock_top(left, top))
             };
-            let (x, y, canvas_w, canvas_h) = compute_monitor_canvas(
+            let mode = AnchorMode::parse(position_mode);
+            let taskbar = if matches!(mode, AnchorMode::Taskbar | AnchorMode::Auto) {
+                find_monitor_taskbar(left, top, left + width.max(1), top + mon_h)
+            } else {
+                None
+            };
+            let resolved = resolve_anchor_for_monitor(mode, top, taskbar);
+            let (mut x, mut y, canvas_w, mut canvas_h) = compute_monitor_canvas(
                 left,
                 top,
                 width,
                 mon_h,
                 work_top,
-                dock_top,
+                if resolved == "top" { dock_top } else { None },
                 scale,
                 zoom,
                 offset_x,
                 below_taskbar,
                 tall,
             );
+            if resolved == "bottom" {
+                canvas_h = canvas_h.min((work_bottom - top).max(1));
+                y = work_bottom - canvas_h;
+            } else if resolved == "taskbar" {
+                if let Some((tb, _)) = taskbar {
+                    let tb_is_top = tb.top <= top + 4;
+                    if tb_is_top {
+                        y = tb.bottom.min((top + mon_h - canvas_h).max(top));
+                    } else {
+                        // Sit flush above the bottom taskbar so Shell_TrayWnd never buries the island.
+                        canvas_h = canvas_h.min((tb.top - top).max(1));
+                        y = tb.top - canvas_h;
+                    }
+                    // Anchor near the open left side of Windows 11 centered taskbar unless offset shifts it.
+                    let left_anchor = left + ((12 + offset_x) as f64 * scale).round() as i32;
+                    x = left_anchor.clamp(left, (left + width.max(1) - canvas_w).max(left));
+                } else {
+                    canvas_h = canvas_h.min((work_bottom - top).max(1));
+                    y = work_bottom - canvas_h;
+                }
+            }
             *BASE_CANVAS.lock().unwrap() = Some((x, y, canvas_w, canvas_h));
             let overscan = *CANVAS_OVERSCAN.lock().unwrap();
             let avail_h = (top + mon_h - y).max(1);
+            let bottom_anchored = resolved == "bottom"
+                || (resolved == "taskbar" && !taskbar.is_some_and(|(rect, _)| rect.top <= top + 4));
+            *BOTTOM_CANVAS_LIMIT.lock().unwrap() = bottom_anchored.then_some(avail_h);
             let total_w = (canvas_w + (overscan.0 * scale * zoom).round() as i32).min(width.max(1));
             let total_h = (canvas_h + (overscan.1 * scale * zoom).round() as i32).min(avail_h);
             let extra_w = (total_w - canvas_w).max(0);
             let final_x = (x - extra_w / 2).clamp(left, (left + width.max(1) - total_w).max(left));
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, final_x, y, total_w, total_h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            // A DPI or geometry change invalidates cached region coordinates.
-            *CURRENT_BOUNDS.lock().unwrap() = None;
+            // Reset page factor & visual cache so next report_rect updates cleanly; caller refreshes region immediately.
             *VISUAL_BOUNDS.lock().unwrap() = None;
             *PAGE_FACTOR.lock().unwrap() = None;
+            let layout_anchor = if resolved == "taskbar" && taskbar.is_some_and(|(rect, _)| rect.top <= top + 4) {
+                "top"
+            } else {
+                resolved
+            };
+            *RESOLVED_ANCHOR.lock().unwrap_or_else(|e| e.into_inner()) = layout_anchor;
+            layout_anchor
         }
     }
 
@@ -622,6 +790,11 @@ impl WindowManager {
                 | (WS_EX_ACCEPTFILES.0 as isize);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex_style);
 
+            // Register TaskbarCreated so explorer.exe restarts immediately re-anchor taskbar/bottom modes (#90).
+            let tb_msg = windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
+            if tb_msg != 0 {
+                TASKBAR_CREATED_MSG.store(tb_msg, Ordering::Relaxed);
+            }
             // Install subclass procedure
             let _ = SetWindowSubclass(hwnd, island_subclass_proc, 1001, 0);
 
@@ -661,34 +834,44 @@ impl WindowManager {
             // Set initial pill region: centered around x=240..520, y=0..46
             *ISLAND_HWND.lock().unwrap() = hwnd.0 as isize;
             Self::update_island_region(hwnd, Some((240, 0, 520, 46)));
+            Self::apply_input_transparent();
         }
     }
 
     fn apply_input_transparent() {
         let click_through = CLICK_THROUGH.load(Ordering::Relaxed);
-        let focus_guard_active = !click_through
-            && now_epoch_ms() < KEYBOARD_FOCUS_GUARD_UNTIL_MS.load(Ordering::Relaxed);
-        let effective = click_through
-            || (!focus_guard_active && HOVER_PASSTHROUGH.load(Ordering::Relaxed))
-            || Self::qa_input_disabled();
+        // Keyboard focus guard (Alt+Space / hotkey open) MUST override click-through so
+        // users can always interact with Alt+Space to disable click-through mode.
+        let focus_guard_active =
+            now_epoch_ms() < KEYBOARD_FOCUS_GUARD_UNTIL_MS.load(Ordering::Relaxed);
+        let effective = if focus_guard_active {
+            false
+        } else {
+            click_through || HOVER_PASSTHROUGH.load(Ordering::Relaxed)
+        } || Self::qa_input_disabled();
         if APPLIED_TRANSPARENT.swap(effective, Ordering::Relaxed) == effective { return; }
         let value = *ISLAND_HWND.lock().unwrap();
         if value != 0 {
             unsafe {
                 let hwnd = HWND(value as _);
                 let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let next = if effective { old | WS_EX_TRANSPARENT.0 as isize } else { old & !(WS_EX_TRANSPARENT.0 as isize) };
+                // On Windows, true inter-process click-through requires BOTH WS_EX_LAYERED
+                // and WS_EX_TRANSPARENT (matching tao's WindowFlags::IGNORE_CURSOR_EVENT).
+                // Applying via SetWindowLongPtrW without SWP_FRAMECHANGED updates hit-testing
+                // instantaneously without triggering a WM_NCCALCSIZE blink or swallowing clicks.
+                let mask = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+                let next = if effective { old | mask } else { old & !mask };
                 if next != old {
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND(std::ptr::null_mut()),
-                        0, 0, 0, 0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                    );
                 }
             }
         }
+    }
+
+    /// Strict 1:1 check matching the DOM `[data-island]` bounding box so clicks never
+    /// disappear into invisible padding, snow, garland, or empty space above a capsule pill.
+    pub fn point_in_pill(rel_x: i32, rel_y: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
+        w > 0 && h > 0 && y + h > 0 && rel_x >= x && rel_x < x + w && rel_y >= y && rel_y < y + h
     }
 
     /// Sets whether click-through mode is active
@@ -718,6 +901,11 @@ impl WindowManager {
     /// Enlarge only the painted surface. HTCLIENT continues to use CURRENT_BOUNDS.
     pub fn update_island_region_with_insets(hwnd: HWND, rect: Option<(i32, i32, i32, i32)>, right: f64, bottom: f64) {
         Self::update_island_region_ex(hwnd, rect, right, bottom, true);
+    }
+
+    pub fn refresh_pill_region(hwnd: HWND, rect: (i32, i32, i32, i32)) {
+        let (right, bottom) = *ATTACHMENT_INSETS.lock().unwrap();
+        Self::update_island_region_ex(hwnd, Some(rect), right, bottom, false);
     }
 
     /// During active open/close/tab animations, allow_shrink=false keeps the existing
@@ -750,7 +938,12 @@ impl WindowManager {
                 _ => true,
             };
             if !region_needs_update {
-                let _ = bounds_changed;
+                if bounds_changed {
+                    let current_visual = *painted;
+                    drop(bounds);
+                    drop(painted);
+                    crate::mirror::notify_bounds(current_visual, next.map_or(0, |hit| hit.3 - hit.1));
+                }
                 return;
             }
             let effective_visual = match (*painted, visual) {
@@ -768,21 +961,48 @@ impl WindowManager {
             };
             // bRedraw=false: DirectComposition/WebView2 composites asynchronously without synchronous GDI stalls.
             if SetWindowRgn(hwnd, region, false) == 0 {let _ = DeleteObject(region);}
+            crate::mirror::notify_bounds(effective_visual, next.map_or(0, |hit| hit.3 - hit.1));
         }
+    }
+
+    pub fn visual_bounds_snapshot() -> Option<(i32, i32, i32, i32)> {
+        *VISUAL_BOUNDS.lock().unwrap()
+    }
+
+    pub fn hit_bounds() -> Option<(i32, i32, i32, i32)> {
+        *CURRENT_BOUNDS.lock().unwrap()
+    }
+
+    pub fn hit_height() -> i32 {
+        Self::hit_bounds().map_or(0, |hit| hit.3 - hit.1)
+    }
+
+    pub fn base_canvas_height() -> i32 {
+        BASE_CANVAS.lock().unwrap().map_or(0, |canvas| canvas.3)
+    }
+
+    pub fn layout_viewport_height(hwnd: HWND) -> Option<f64> {
+        let height = BASE_CANVAS.lock().ok()?.as_ref()?.3;
+        Some(height as f64 / Self::effective_scale(hwnd))
     }
 
     /// A character change resizes the empty canvas once. The screen-space pill
     /// center is preserved; the returned shift also covers the first pre-resize report.
-    pub fn ensure_attachment_canvas(hwnd: HWND, right: f64, bottom: f64) -> CanvasReport {
+    pub fn ensure_attachment_canvas(hwnd: HWND, right: f64, bottom: f64, settling: bool) -> CanvasReport {
         let scale = Self::effective_scale(hwnd);
-        let desired = attachment_overscan(right, bottom);
+        let mut desired = attachment_overscan(right, bottom);
+        if !settling {
+            let previous = *CANVAS_OVERSCAN.lock().unwrap();
+            desired = (desired.0.max(previous.0), desired.1.max(previous.1));
+        }
         unsafe {
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
             let current = Self::get_window_rect(hwnd).unwrap_or_default();
             let base = *BASE_CANVAS.lock().unwrap().get_or_insert((current.left, current.top, client.right, client.bottom));
             let width = base.2 + (desired.0 * scale).round() as i32;
-            let height = base.3 + (desired.1 * scale).round() as i32;
+            let physical_height = base.3 + (desired.1 * scale).round() as i32;
+            let height = BOTTOM_CANVAS_LIMIT.lock().unwrap().map_or(physical_height, |limit| physical_height.min(limit));
             let mut shift_x = 0.0;
             if client.right != width || client.bottom != height {
                 if SetWindowPos(hwnd, HWND_TOPMOST, base.0 - (width - base.2) / 2, base.1, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED).is_ok() {
@@ -791,7 +1011,7 @@ impl WindowManager {
                 }
             }
             *CANVAS_OVERSCAN.lock().unwrap() = desired;
-            CanvasReport { shift_x, layout_height: base.3 as f64 / scale, overscan_width: desired.0, overscan_bottom: desired.1 }
+            CanvasReport { shift_x, layout_height: base.3 as f64 / scale, overscan_width: desired.0, overscan_bottom: (height - base.3) as f64 / scale }
         }
     }
 
@@ -873,6 +1093,18 @@ mod tests {
         // Stale pre-resize report (e.g. 1520 physical px still reporting old 500 CSS px at 2x) must be rejected.
         assert!(validate_page_factor(1520, 500.0, 2.0).is_none());
         assert!(validate_page_factor(1520, f64::NAN, 2.0).is_none());
+    }
+
+    #[test]
+    fn pill_hitbox_excludes_snow_garland_and_capsule_gap() {
+        // Capsule pill at x=260..500, y=8..44 (snow falls at y=44..134, gap above at y=0..7)
+        assert!(super::WindowManager::point_in_pill(260, 8, 260, 8, 240, 36));
+        assert!(super::WindowManager::point_in_pill(499, 43, 260, 8, 240, 36));
+        assert!(!super::WindowManager::point_in_pill(380, 4, 260, 8, 240, 36));   // above capsule
+        assert!(!super::WindowManager::point_in_pill(380, 44, 260, 8, 240, 36));  // 1px below pill (snow zone)
+        assert!(!super::WindowManager::point_in_pill(380, 90, 260, 8, 240, 36));  // middle of falling snow
+        assert!(!super::WindowManager::point_in_pill(259, 20, 260, 8, 240, 36));  // 1px left of pill
+        assert!(!super::WindowManager::point_in_pill(500, 20, 260, 8, 240, 36));  // 1px right of pill
     }
 
     #[test]

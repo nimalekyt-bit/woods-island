@@ -1,9 +1,9 @@
 import { React } from "../react";
 import { holidayPolicy, type HolidaySettings } from "./model";
-import { snowCapPath } from "./snow-cap";
+import { SNOW_CAP_HEIGHT, snowCapPaths } from "./snow-cap";
 import "./holidays.css";
 import { subscribeAnimationFrames } from "../characters/scheduler";
-import { readLiquidContour, contourY } from "../characters/liquid-contour";
+import { readLiquidContour } from "../characters/liquid-contour";
 import { paintGarland } from "./garland-paint";
 
 export function useHolidayClock() {
@@ -61,6 +61,7 @@ interface Flake {
 }
 const finiteLevel = (value: number) =>
   Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+const CANVAS_TOP_INSET = 8;
 export function HolidayEffects({
   settings,
   width: targetWidth,
@@ -114,7 +115,12 @@ export function HolidayEffects({
   };
   const canvas = React.useRef<HTMLCanvasElement>(null),
     capSvg = React.useRef<SVGSVGElement>(null),
-    cap = React.useRef<SVGPathElement>(null);
+    cap = React.useRef<SVGPathElement>(null),
+    capShadow = React.useRef<SVGPathElement>(null),
+    capRim = React.useRef<SVGPathElement>(null),
+    capGrain = React.useRef<SVGPathElement>(null),
+    capIce = React.useRef<SVGPathElement>(null);
+  const snowId = React.useId();
   const resizingUntilRef = React.useRef(0);
   const repaint = React.useRef(() => {});
   React.useLayoutEffect(() => {
@@ -127,7 +133,8 @@ export function HolidayEffects({
       live.current.width = w;
       live.current.height = h;
       resizingUntilRef.current = performance.now() + 450;
-      if (reducedMotion) repaint.current();
+      const current = live.current.policy;
+      if (reducedMotion || (!current.fall && current.garland === "off")) repaint.current();
     };
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -149,13 +156,14 @@ export function HolidayEffects({
       rendered = 0,
       oldWidth = live.current.width,
       oldHeight = live.current.height,
-      resizingUntil = 0,
+      smallSince = 0,
       backingCssW = 0,
       backingCssH = 0,
       backingScale = 0,
       music = 0,
       beat = 0, beatArmed = true,
-      peak = 0.005;
+      peak = 0.005,
+      capGeometry = "";
     const owner = container.current?.closest("[data-island]") as HTMLElement | null;
     let flakes: Flake[] = [];
     const create = (w: number, y: number): Flake => ({
@@ -177,10 +185,15 @@ export function HolidayEffects({
         w = profile.width;
         h = profile.height;
       } else if (owner) {
-        const rect = owner.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          w = rect.width;
-          h = rect.height;
+        // Use pre-transform CSS layout dimensions instead of getBoundingClientRect(),
+        // because Settings live preview wraps [data-island] in a CSS `scale(...)`
+        // container and post-transform dimensions double-scale the snow cap and garland.
+        const style = getComputedStyle(owner);
+        const ow = parseFloat(style.width) || owner.offsetWidth;
+        const oh = parseFloat(style.height) || owner.offsetHeight;
+        if (ow > 0 && oh > 0) {
+          w = ow;
+          h = oh;
         }
       }
       const sizeChanged = Math.abs(w - oldWidth) > 0.2 || Math.abs(h - oldHeight) > 0.2;
@@ -199,14 +212,24 @@ export function HolidayEffects({
       const scale = Math.min(2, window.devicePixelRatio || 1),
         bottom = p.fall ? 90 : p.garland !== "off" ? 48 : 8;
       const neededW = Math.ceil(w + 32),
-        neededH = Math.ceil(h + bottom + 10);
-      // Allocate the backing canvas ONCE at expanded size on the main island so neither
-      // open nor close ever reallocates the GPU texture mid-animation.
-      const isMainIsland = owner !== null;
-      const minW = isMainIsland ? 736 : 0;
-      const minH = isMainIsland ? 544 : 0;
-      const nextCssW = Math.max(backingCssW, minW, Math.ceil(neededW / 128) * 128);
-      const nextCssH = Math.max(backingCssH, minH, Math.ceil(neededH / 128) * 128);
+        neededH = Math.ceil(h + bottom + 10 + CANVAS_TOP_INSET);
+      // Size tightly to the active pill so folded idle state composites an ~8x smaller
+      // GPU surface than the expanded panel; only shrink after 2.5s of settled idle so
+      // spring open/close animations never reallocate mid-motion.
+      const quantW = Math.max(128, Math.ceil(neededW / 64) * 64);
+      const quantH = Math.max(96, Math.ceil(neededH / 64) * 64);
+      let nextCssW = Math.max(backingCssW, quantW);
+      let nextCssH = Math.max(backingCssH, quantH);
+      if (!activeResize && backingCssW * backingCssH > quantW * quantH * 2) {
+        if (!smallSince) smallSince = now;
+        else if (now - smallSince > 2500) {
+          nextCssW = quantW;
+          nextCssH = quantH;
+          smallSince = 0;
+        }
+      } else {
+        smallSince = 0;
+      }
       if (nextCssW !== backingCssW || nextCssH !== backingCssH || scale !== backingScale) {
         backingCssW = nextCssW;
         backingCssH = nextCssH;
@@ -216,14 +239,27 @@ export function HolidayEffects({
         node.style.width = `${backingCssW}px`;
         node.style.height = `${backingCssH}px`;
       }
-      context.setTransform(scale, 0, 0, scale, 16 * scale, 0);
-      context.clearRect(-16, 0, backingCssW, backingCssH);
+      // The backing store can outlive a resize. Waves and lamp halos painted
+      // outside the next frame's contour must be cleared along with the pill.
+      context.resetTransform();
+      context.clearRect(0, 0, node.width, node.height);
+      context.setTransform(scale, 0, 0, scale, 16 * scale, CANVAS_TOP_INSET * scale);
       if (capSvg.current && p.cap) {
-        const capH = h + 10;
-        if (capSvg.current.getAttribute("width") !== String(w)) {
-          capSvg.current.setAttribute("width", String(w));
-          capSvg.current.setAttribute("height", String(capH));
-          capSvg.current.setAttribute("viewBox", `0 0 ${w} ${capH}`);
+        const snowWidth = Math.round(w * 2) / 2;
+        const corner = parseFloat(owner?.style.borderTopLeftRadius ?? "") || Math.min(h / 2, h > 60 ? 32 : 26);
+        const measuredCorner = Math.round(corner * 2) / 2;
+        const withGarland = p.garland !== "off";
+        const geometry = `${snowWidth}:${measuredCorner}:${p.density}:${withGarland}`;
+        if (capGeometry !== geometry) {
+          capGeometry = geometry;
+          const paths = snowCapPaths(snowWidth, measuredCorner, p.density, withGarland);
+          capSvg.current.setAttribute("width", String(snowWidth));
+          capSvg.current.setAttribute("viewBox", `0 0 ${snowWidth} ${SNOW_CAP_HEIGHT}`);
+          cap.current?.setAttribute("d", paths.body);
+          capShadow.current?.setAttribute("d", paths.body);
+          capRim.current?.setAttribute("d", paths.rim);
+          capGrain.current?.setAttribute("d", paths.grain);
+          capIce.current?.setAttribute("d", paths.ice);
         }
       }
       if (p.fall) {
@@ -270,8 +306,6 @@ export function HolidayEffects({
       } else flakes = [];
       oldWidth = w;
       oldHeight = h;
-      if (cap.current && p.cap)
-        cap.current.setAttribute("d", snowCapPath(w, now / 1000, p.density));
       peak = Math.max(0.005, finiteLevel(level), peak * Math.exp(-dt / 0.8));
       music +=
         (Math.min(1, finiteLevel(level) / peak) - music) * Math.min(1, dt * 10);
@@ -291,12 +325,18 @@ export function HolidayEffects({
           scale,
           owner ? parseFloat(owner.style.borderBottomLeftRadius) || undefined : undefined,
           beat,
+          p.cap,
         );
     };
     repaint.current=()=>draw(performance.now(),true);
     draw(performance.now(),true);
-    if (policy.active && !reducedMotion && hasEffects)
-      stop = subscribeAnimationFrames(draw, () => (performance.now() < resizingUntilRef.current ? 0 : 33));
+    if (policy.active && !reducedMotion && (policy.fall || policy.animateGarland && policy.garland !== "off"))
+      stop = subscribeAnimationFrames(draw, () => {
+        if (performance.now() < resizingUntilRef.current) return 0;
+        const p = live.current.policy;
+        if (!p.fall && music < 0.04) return 45;
+        return 33;
+      });
     return () => {
       stop();
       repaint.current=()=>{};
@@ -307,6 +347,8 @@ export function HolidayEffects({
     reducedMotion,
     hasEffects,
     policy.cap,
+    policy.density,
+    policy.fall,
     policy.garland,
     capsule,
   ]);
@@ -322,27 +364,30 @@ export function HolidayEffects({
       <canvas
         ref={canvas}
         data-garland={policy.garland !== "off" ? policy.garland : undefined}
+        data-top-garland={capsule && policy.garland !== "off" ? true : undefined}
         style={{
           left: -16,
+          top: -CANVAS_TOP_INSET,
         }}
       />
-      <svg
-        ref={capSvg}
-        width={targetWidth}
-        height={targetHeight + 10}
-        viewBox={`0 0 ${targetWidth} ${targetHeight + 10}`}
-        style={{ overflow: "visible" }}
-      >
-        {policy.cap && (
-          <path
-            ref={cap}
-            data-snow-cap
-            d={snowCapPath(targetWidth, 0, policy.density)}
-            fill="#eef7ff"
-            opacity=".92"
-          />
-        )}
-      </svg>
+      {policy.cap && (
+        <svg ref={capSvg} height={SNOW_CAP_HEIGHT} className="wi-snow-cap">
+          <defs>
+            <linearGradient id={`${snowId}-snow`} x1="0" y1="-5" x2="0" y2="33" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor="#fffdf9" />
+              <stop offset=".26" stopColor="#f0f7ff" />
+              <stop offset=".53" stopColor="#becfe4" />
+              <stop offset=".82" stopColor="#96aecb" />
+              <stop offset="1" stopColor="#6d8eaf" />
+            </linearGradient>
+          </defs>
+          <path ref={capShadow} transform="translate(0 1.3)" fill="#1a2f49" opacity=".47" />
+          <path ref={cap} data-snow-cap fill={`url(#${snowId}-snow)`} stroke="#b4c9df" strokeWidth=".5" strokeLinejoin="round" />
+          <path ref={capRim} fill="none" stroke="white" strokeWidth=".85" strokeLinecap="round" opacity=".57" />
+          <path ref={capIce} fill="none" stroke="#92afce" strokeWidth="1.05" strokeLinecap="round" opacity=".38" />
+          <path ref={capGrain} fill="none" stroke="#fffdf8" strokeWidth="1" strokeLinecap="round" opacity=".58" />
+        </svg>
+      )}
     </div>
   );
 }
