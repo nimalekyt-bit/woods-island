@@ -238,12 +238,11 @@ $policy=@(foreach ($key in @('HKLM:\SOFTWARE\Policies\Microsoft\Edge','HKCU:\SOF
     @('(?m)^  const dataDir = path\.join\(directory, ''data''\);\r?\n  await fs\.mkdir\(dataDir\);','  const dataDir = process.env.WOODS_INSTALLER_QA_DATA; assert(dataDir); await fs.mkdir(dataDir,{recursive:true});'),
     @('APPDATA: path\.join\(directory, ''appdata''\)','APPDATA: process.env.WOODS_INSTALLER_QA_APPDATA'),
     @(', WEBVIEW2_USER_DATA_FOLDER:path\.join\(directory,''webview''\), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=\$\{port\}`',''),
-    @('const tempRoot = process\.env\.WOODS_QA_TEMP \|\| path\.join\(process\.env\.CARGO_TARGET_DIR \|\| path\.join\(root,''src-tauri'',''target''\), ''qa-temp'', ''woodscorp_obs''\);','const tempRoot = path.join(process.env.WOODS_INSTALLER_QA_ROOT, "native");'),
     @('const persisted = new Map\(\);','const persisted = new Map(); const expectedInstallSettings=JSON.parse(process.env.WOODS_INSTALLER_QA_EXPECT_SETTINGS||"{}"); const actualInstallSettings=await main.invoke("settings_get"); for(const [key,value] of Object.entries(expectedInstallSettings))assert.deepEqual(actualInstallSettings[key],value,"Preserved installer setting: "+key);'),
     @('(?m)^  throw new Error\(`WebView2 page did not initialize: \$\{last\}`\);\r?$','  const transport=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",process.env.WOODS_INSTALLER_QA_TRANSPORT_SCRIPT,"-MainPid",String(proc.pid),"-Port",String(port)],{encoding:"utf8",windowsHide:true}); console.error("HOSTED_LIVE_CDP "+transport.stdout.trim()); throw new Error(`WebView2 page did not initialize: ${last}`);')
   )
   foreach ($replacement in $replacements) {
-    Assert-True ([regex]::Matches($source,$replacement[0]).Count -eq 1) 'Accepted harness layout changed; inspect adapter instead of silently copying/running another binary'
+    Assert-True ([regex]::Matches($source,$replacement[0]).Count -eq 1) "Installed-location adapter expected one match for $($replacement[0])"
     $source=[regex]::Replace($source,$replacement[0],$replacement[1])
   }
   $adapter=Join-Path $taskRepoRoot '.qa-temp\verify-installed-runtime.cjs'
@@ -255,11 +254,12 @@ $policy=@(foreach ($key in @('HKLM:\SOFTWARE\Policies\Microsoft\Edge','HKCU:\SOF
   [IO.File]::WriteAllText($adapter,$source,[Text.UTF8Encoding]::new($false))
   & node --check $adapter
   Assert-True ($LASTEXITCODE -eq 0) 'Installed-location harness adapter has a syntax error'
-  $keys=@('WOODS_TEST_FILTER','WOODS_TEST_EXPECT_CODEX','WOODS_TEST_EXPECT_AUDIO','WOODS_INSTALLER_QA_ROOT','WOODS_INSTALLER_QA_DATA','WOODS_INSTALLER_QA_APPDATA','WOODS_INSTALLER_QA_EXPECT_SETTINGS','WOODS_INSTALLER_QA_TRANSPORT_SCRIPT','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','TEMP','TMP')
+  $keys=@('WOODS_TEST_FILTER','WOODS_TEST_EXPECT_CODEX','WOODS_TEST_EXPECT_AUDIO','WOODS_QA_TEMP','WOODS_INSTALLER_QA_DATA','WOODS_INSTALLER_QA_APPDATA','WOODS_INSTALLER_QA_EXPECT_SETTINGS','WOODS_INSTALLER_QA_TRANSPORT_SCRIPT','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','TEMP','TMP')
   $saved=@{}; foreach ($key in $keys) { $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
   $policySnapshots=[Collections.Generic.List[object]]::new()
   try {
-    $env:WOODS_INSTALLER_QA_ROOT=$taskRoot; $env:WOODS_INSTALLER_QA_DATA=$taskDataDir; $env:WOODS_INSTALLER_QA_APPDATA=$taskAppData
+    $env:WOODS_QA_TEMP=Join-Path $taskRoot 'native'
+    $env:WOODS_INSTALLER_QA_DATA=$taskDataDir; $env:WOODS_INSTALLER_QA_APPDATA=$taskAppData
     # The accepted UI smoke deliberately toggles clockSeconds and saves it.
     # Compare each launch with the profile as it exists before that launch;
     # installation/reinstallation already checks the complete file's SHA256.
@@ -276,7 +276,8 @@ $policy=@(foreach ($key in @('HKLM:\SOFTWARE\Policies\Microsoft\Edge','HKCU:\SOF
     # The loader examines environment overrides before registry overrides.
     # Use only the supported HKLM route for this elevated guest process.
     $env:WEBVIEW2_USER_DATA_FOLDER=$null; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$null
-    $env:WOODS_TEST_FILTER=if ($Legacy) { '^Main UI mounts$' } else { '^(Main UI mounts|Settings and image editor renderers are absent until requested|Settings UI renders after repeated harmless toggles)$' }
+    $mountCheck='Main UI mounts without loading the rich note editor'
+    $env:WOODS_TEST_FILTER=if ($Legacy) { '^{0}$' -f $mountCheck } else { '^({0}|Settings and image editor renderers are absent until requested|Settings UI renders after repeated harmless toggles)$' -f $mountCheck }
     # Hosted Windows runs elevated. WebView2 ignores WEBVIEW2_* environment
     # overrides for elevated hosts, but honors exact-app HKLM policies.
     # https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags
