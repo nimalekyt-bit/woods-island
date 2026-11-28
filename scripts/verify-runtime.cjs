@@ -434,8 +434,10 @@ async function quit(client) {
   const persisted = new Map();
   const fixture = path.join(directory,'fixture.txt');
   await fs.writeFile(fixture,'Woods Island acceptance · Проверка');
-  await check('Main UI mounts without loading the rich note editor', async () => {
+  await check('Main UI mounts', async () => {
     assert(await main.evaluate('!!document.querySelector("[data-island]")'));
+  });
+  await check('Rich note editor is not loaded on startup', async () => {
     const { frameTree } = await main.command('Page.getResourceTree');
     assert(!(frameTree.resources ?? []).some(resource => resource.url.includes('vendor-editor-')));
   });

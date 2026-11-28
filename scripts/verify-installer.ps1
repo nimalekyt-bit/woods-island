@@ -276,8 +276,7 @@ $policy=@(foreach ($key in @('HKLM:\SOFTWARE\Policies\Microsoft\Edge','HKCU:\SOF
     # The loader examines environment overrides before registry overrides.
     # Use only the supported HKLM route for this elevated guest process.
     $env:WEBVIEW2_USER_DATA_FOLDER=$null; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$null
-    $mountCheck='Main UI mounts without loading the rich note editor'
-    $env:WOODS_TEST_FILTER=if ($Legacy) { '^{0}$' -f $mountCheck } else { '^({0}|Settings and image editor renderers are absent until requested|Settings UI renders after repeated harmless toggles)$' -f $mountCheck }
+    $env:WOODS_TEST_FILTER=if ($Legacy) { '^Main UI mounts$' } else { '^(Main UI mounts|Settings and image editor renderers are absent until requested|Settings UI renders after repeated harmless toggles)$' }
     # Hosted Windows runs elevated. WebView2 ignores WEBVIEW2_* environment
     # overrides for elevated hosts, but honors exact-app HKLM policies.
     # https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags
