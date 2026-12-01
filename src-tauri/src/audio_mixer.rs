@@ -242,7 +242,7 @@ fn worker() -> Result<&'static mpsc::SyncSender<Request>, String> {
                 .spawn(move || {
                     let apartment = crate::audio::ComApartment::new();
                     let mut cached = None;
-                    let mut checked = Instant::now() - Duration::from_secs(10);
+                    let mut checked: Option<Instant> = None;
                     loop {
                         let request = match receiver.recv_timeout(Duration::from_secs(2)) {
                             Ok(request) => request,
@@ -258,12 +258,12 @@ fn worker() -> Result<&'static mpsc::SyncSender<Request>, String> {
                             Err(error.clone())
                         } else if cached.is_none()
                             || force
-                            || checked.elapsed() >= Duration::from_secs(3)
+                            || checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
                         {
                             match unsafe { sessions() } {
                                 Ok(value) => {
                                     cached = Some(value);
-                                    checked = Instant::now();
+                                    checked = Some(Instant::now());
                                     Ok(())
                                 }
                                 Err(error) => Err(error),

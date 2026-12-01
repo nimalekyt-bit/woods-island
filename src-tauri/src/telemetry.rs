@@ -271,15 +271,15 @@ fn partial_name(name:&str)->Option<String>{
 const PARTIAL_SUFFIXES: [&str;8] = [".crdownload",".part",".partial",".download",".!qb",".!ut",".!bt",".~"];
 #[derive(Clone,Debug)]
 struct FileState{size:u64,modified:Option<SystemTime>,created:Option<SystemTime>,stable:u8,done:bool,moved_at:Option<Instant>,owner:crate::file_owners::FileOwner}
-struct Downloads{folders:Vec<PathBuf>,cached_browsers:(Instant,Vec<PathBuf>),rules:Value,files:HashMap<PathBuf,FileState>,last:Instant,owners:crate::file_owners::Queue,cached_clients:(Instant,bool)}
+struct Downloads{folders:Vec<PathBuf>,cached_browsers:(Option<Instant>,Vec<PathBuf>),rules:Value,files:HashMap<PathBuf,FileState>,last:Instant,owners:crate::file_owners::Queue,cached_clients:(Option<Instant>,bool)}
 impl Downloads{
-    fn new()->Self{Self{folders:Vec::new(),cached_browsers:(Instant::now()-Duration::from_secs(60),Vec::new()),rules:Value::Null,files:HashMap::new(),last:Instant::now(),owners:crate::file_owners::Queue::new(),cached_clients:(Instant::now()-Duration::from_secs(60),false)}}
+    fn new()->Self{Self{folders:Vec::new(),cached_browsers:(None,Vec::new()),rules:Value::Null,files:HashMap::new(),last:Instant::now(),owners:crate::file_owners::Queue::new(),cached_clients:(None,false)}}
     fn watch_folders(&mut self,settings:&Value,now:Instant)->Vec<PathBuf>{
         if let Some(path)=settings["downloadsDir"].as_str().filter(|s|!s.trim().is_empty()){
             return vec![PathBuf::from(path)];
         }
-        if now.saturating_duration_since(self.cached_browsers.0)>=Duration::from_secs(30){
-            self.cached_browsers=(now,discover_browser_download_folders());
+        if self.cached_browsers.0.is_none_or(|at|now.saturating_duration_since(at)>=Duration::from_secs(30)){
+            self.cached_browsers=(Some(now),discover_browser_download_folders());
         }
         let mut dirs=Vec::new();
         let mut seen=HashSet::new();
@@ -295,9 +295,9 @@ impl Downloads{
         self.poll_at(settings,Instant::now())
     }
     fn poll_at(&mut self,settings:&Value,now:Instant)->(Vec<Value>,Vec<Value>){
-        let clients_running = if now.saturating_duration_since(self.cached_clients.0) >= Duration::from_secs(4) {
+        let clients_running = if self.cached_clients.0.is_none_or(|at|now.saturating_duration_since(at) >= Duration::from_secs(4)) {
             let found = running_processes().iter().any(|name|crate::file_owners::torrent_client(name));
-            self.cached_clients = (now, found);
+            self.cached_clients = (Some(now), found);
             found
         } else {
             self.cached_clients.1

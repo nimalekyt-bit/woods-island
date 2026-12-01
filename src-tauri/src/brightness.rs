@@ -253,12 +253,12 @@ fn worker() -> Result<&'static mpsc::SyncSender<Request>, String> {
     WORKER.get_or_init(||{
         let (sender,receiver)=mpsc::sync_channel::<Request>(16);
         std::thread::Builder::new().name("woods-brightness".into()).spawn(move||{
-            let mut monitors=Vec::<Monitor>::new();let mut checked=Instant::now()-Duration::from_secs(60);
+            let mut monitors=Vec::<Monitor>::new();let mut checked:Option<Instant>=None;
             loop {
                 let request=match receiver.recv_timeout(Duration::from_secs(15)) {Ok(r)=>r,Err(mpsc::RecvTimeoutError::Timeout)=>{monitors.clear();continue;},Err(_)=>break};
                 if let Request::Set(_,_,deadline,ref reply)=request {if Instant::now()>=deadline{let _=reply.send(Err("Monitor controls expired before the monitor responded".into()));continue;}}
-                let fresh=monitors.is_empty() || checked.elapsed()>=Duration::from_secs(10);
-                if fresh {monitors=enumerate();checked=Instant::now();}
+                let fresh=monitors.is_empty() || checked.is_none_or(|at|at.elapsed()>=Duration::from_secs(10));
+                if fresh {monitors=enumerate();checked=Some(Instant::now());}
                 match request {
                     Request::List(reply)=>{
                         if !fresh {for monitor in &mut monitors {if !monitor.refresh(){monitor.method=BrightnessMethod::Unavailable;}}}

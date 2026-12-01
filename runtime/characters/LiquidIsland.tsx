@@ -1,6 +1,6 @@
 import { React } from '../react';
 import type { CharacterMood } from './types';
-import { getCursor } from './cursor';
+import { getCursor, subscribeCursor } from './cursor';
 import { subscribeAnimationFrames } from './scheduler';
 import { mountLiquidIsland, type LiquidAudio, type LiquidOptions } from './liquid';
 
@@ -35,8 +35,11 @@ export function LiquidIsland({ mood, accent, ears = false, round = false, rain =
       // visualization doesn't burn 2.4x GPU/DWM compositing budget unnecessarily.
       return base === 0 ? 16 : base;
     };
-    const unsubscribe = still ? () => {} : subscribeAnimationFrames(mounted.draw, effectiveInterval);
-    return () => { unsubscribe(); engine.current = null; mounted.dispose(); };
+    const unsubscribe = still ? null : subscribeAnimationFrames(mounted.draw, effectiveInterval);
+    const stopCursor = still ? () => {} : subscribeCursor(() => {
+      if (getCursor()) unsubscribe?.refresh();
+    });
+    return () => { stopCursor(); unsubscribe?.(); engine.current = null; mounted.dispose(); };
   }, [still]);
   return <svg ref={svg} data-character="liquid" data-character-mood={mood} className="pointer-events-none absolute top-0 left-0 overflow-visible" aria-hidden/>;
 }

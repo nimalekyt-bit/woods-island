@@ -61,7 +61,12 @@ for (const file of files) {
 
 const backend = await readFile(join(project, 'src-tauri', 'src', 'lib.rs'), 'utf8');
 const handler = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(backend)?.[1] ?? '';
-const registered = new Set(handler.match(/\b[a-z][a-z0-9_]*\b/g) ?? []);
+const registered = new Set(
+  handler
+    .split(',')
+    .map(entry => entry.trim().split('::').pop().trim())
+    .filter(entry => /^[a-z][a-z0-9_]*$/.test(entry)),
+);
 const missing = [...invoked].filter(command => !registered.has(command));
 if (missing.length) throw new Error(`Runtime IPC commands are not registered: ${missing.join(', ')}`);
 

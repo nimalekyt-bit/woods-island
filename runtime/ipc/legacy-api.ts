@@ -83,6 +83,7 @@ export const api: {
   ) => Promise<Commands["capture_region_drawn"]["result"]>;
   pickerSize: () => Promise<Commands["picker_size"]["result"]>;
   captureCancel: () => Promise<Commands["capture_cancel"]["result"]>;
+  overlayPending: () => Promise<Commands["overlay_pending"]["result"]>;
   overlayLeft: (e: number) => Promise<Commands["overlay_left"]["result"]>;
   shelfList: () => Promise<Commands["shelf_list"]["result"]>;
   shelfAdd: (e: Array<string> | null) => Promise<Commands["shelf_add"]["result"]>;
@@ -238,6 +239,10 @@ export const api: {
   vpnToggleSecond: () => Promise<Commands["vpn_toggle_second"]["result"]>;
   hotkeyConflictOwners: () => Promise<Commands["hotkey_conflict_owners"]["result"]>;
   resolvedPositionMode: () => Promise<Commands["resolved_position_mode"]["result"]>;
+  discordRpcStatus: () => Promise<Commands["discord_rpc_status"]["result"]>;
+  discordRpcReconnect: () => Promise<Commands["discord_rpc_reconnect"]["result"]>;
+  discordRpcTest: (mode?: string | null) => Promise<Commands["discord_rpc_test"]["result"]>;
+  discordRpcFocusSync: (json: string) => Promise<Commands["discord_rpc_focus_sync"]["result"]>;
 } = {
   bootstrap: () => T(`bootstrap`),
   reportRect: (e, t, n, r, i, a = !1, o = !1, attachmentRight = 0, attachmentBottom = 0, settling = !0) =>
@@ -288,6 +293,7 @@ export const api: {
   captureRegionDrawn: (e, t, n, r, i) => T(`capture_region_drawn`, { x: e, y: t, w: n, h: r, drawing: i }),
   pickerSize: () => T(`picker_size`),
   captureCancel: () => T(`capture_cancel`),
+  overlayPending: () => T(`overlay_pending`),
   overlayLeft: (e) => T(`overlay_left`, { token: e }),
   shelfList: () => T(`shelf_list`),
   shelfAdd: (e) => T(`shelf_add`, { paths: e }),
@@ -412,4 +418,8 @@ export const api: {
   vpnToggleSecond: () => T(`vpn_toggle_second`),
   hotkeyConflictOwners: () => T(`hotkey_conflict_owners`),
   resolvedPositionMode: () => T(`resolved_position_mode`),
+  discordRpcStatus: () => T(`discord_rpc_status`),
+  discordRpcReconnect: () => T(`discord_rpc_reconnect`),
+  discordRpcTest: (mode = null) => T(`discord_rpc_test`, { mode }),
+  discordRpcFocusSync: (json) => T(`discord_rpc_focus_sync`, { json }),
 };

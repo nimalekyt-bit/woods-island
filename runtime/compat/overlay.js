@@ -384,18 +384,8 @@ function L() {
     T = (0, C.useRef)(!1);
   if (
     ((0, C.useEffect)(() => {
-      let leaveUnlisten = a(`overlay:leave`, (token) => {
-          leavingRef.current = !0;
-          setLeaving(!0);
-          // Release large 4K screenshot data URL immediately so the hidden overlay
-          // never retains 15–30 MB inside the shared WebView2 renderer process.
-          o(null);
-          f(null);
-          m(null);
-          S(null);
-          requestAnimationFrame(() => requestAnimationFrame(() => void n.overlayLeft(token)));
-        }),
-        e = a(`overlay:start`, async (e) => {
+      let applyStart = async (e) => {
+          if (!e) return;
           let seq = ++startSeqRef.current;
           if (leavingRef.current && e.frame) {
             let img = new Image();
@@ -419,7 +409,19 @@ function L() {
             t === `record` && n.settingsGet().then((e) => u(e.recordFormat)),
             t === `area` && n.settingsGet().then((e) => b(e.shotDraw === !0)));
           requestAnimationFrame(() => window.focus());
+        },
+        leaveUnlisten = a(`overlay:leave`, (token) => {
+          leavingRef.current = !0;
+          setLeaving(!0);
+          // Release large 4K screenshot data URL immediately so the hidden overlay
+          // never retains 15–30 MB inside the shared WebView2 renderer process.
+          o(null);
+          f(null);
+          m(null);
+          S(null);
+          requestAnimationFrame(() => requestAnimationFrame(() => void n.overlayLeft(token)));
         }),
+        e = a(`overlay:start`, applyStart),
         t = (e) => {
           if (e.key === `Escape`) {
             e.preventDefault();
@@ -427,6 +429,7 @@ function L() {
           }
         };
       return (
+        void n.overlayPending().then((pending) => { if (pending) void applyStart(pending); }, () => void 0),
         window.addEventListener(`keydown`, t),
         () => {
           (leaveUnlisten.then((fn) => fn()), e.then((e) => e()), window.removeEventListener(`keydown`, t));

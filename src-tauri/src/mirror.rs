@@ -227,7 +227,7 @@ pub fn request_compact_frame(app: &tauri::AppHandle, hwnd: HWND) {
     let source = hwnd.0 as isize;
     let now = Instant::now();
     {
-        let mut last = LAST_CAPTURE.lock().unwrap();
+        let mut last = LAST_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
         if last.is_some_and(|previous| now.duration_since(previous) < Duration::from_millis(900))
             || CAPTURE_BUSY.swap(true, Ordering::AcqRel) { return; }
         *last = Some(now);
@@ -251,7 +251,7 @@ pub fn request_compact_frame(app: &tauri::AppHandle, hwnd: HWND) {
                     let Ok(pixels) = image::load_from_memory_with_format(&png, image::ImageFormat::Png) else { return; };
                     let Some(pixels) = geometry.crop(&pixels.into_rgba8()) else { return; };
                     let frame = CompactFrame { at: now, bounds: geometry.visual, layout_height: geometry.layout_height, scale, pixels };
-                    let mut latest = FRAME.lock().unwrap();
+                    let mut latest = FRAME.lock().unwrap_or_else(|e| e.into_inner());
                     if latest.as_ref().is_none_or(|old| old.at < frame.at) {
                         *latest = Some(Arc::new(frame));
                         drop(latest);
@@ -434,7 +434,7 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
     let source_visual = state.source_visual.unwrap();
     let remaining = state.resume_after.map(|until| until.saturating_duration_since(Instant::now())).filter(|delay| !delay.is_zero());
     let standby = remaining.is_some() || use_standby(state.expanded, state.source_height, state.source_scale, state.zoom);
-    let snapshot = if standby { FRAME.lock().unwrap().clone() } else { None };
+    let snapshot = if standby { FRAME.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
     let (source_shape, source_height, source_scale) = snapshot.as_ref().map_or(
         (source_visual, state.source_layout_height, state.source_scale),
         |frame| (frame.bounds, frame.layout_height, frame.scale),
@@ -625,8 +625,8 @@ fn resume_deadline(was_expanded: bool, expanded: bool, deadline: Option<Instant>
 
 pub fn sync(mut next: MirrorState) {
     if !next.enabled && !passive_frame_qa() {
-        *FRAME.lock().unwrap() = None;
-        *LAST_CAPTURE.lock().unwrap() = None;
+        *FRAME.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *LAST_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     let changed = {
         let mut guard = DESIRED.lock().unwrap_or_else(|e| e.into_inner());

@@ -102,12 +102,26 @@ fn unfold_ics(text: &str) -> Vec<String> {
 }
 
 fn unescape_ics(value: &str) -> String {
-    value
-        .replace("\\n", "\n")
-        .replace("\\N", "\n")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n' | 'N') => out.push('\n'),
+                Some(',') => out.push(','),
+                Some(';') => out.push(';'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn parse_ics_time(value: &str, tzid: Option<&str>) -> Option<(i64, bool)> {
@@ -329,7 +343,7 @@ pub async fn sync_feeds(urls: &[String]) -> Result<Vec<Value>, String> {
 
 pub fn start(app: AppHandle, state: Arc<crate::AppState>) {
     tauri::async_runtime::spawn(async move {
-        let mut last_sync = std::time::Instant::now() - Duration::from_secs(900);
+        let mut last_sync: Option<std::time::Instant> = None;
         let mut last_feeds = Vec::new();
         let mut announced = HashSet::new();
         loop {
@@ -342,12 +356,15 @@ pub fn start(app: AppHandle, state: Arc<crate::AppState>) {
                 .into_iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
-            if feeds != last_feeds || (!feeds.is_empty() && last_sync.elapsed() >= Duration::from_secs(600)) {
+            if feeds != last_feeds
+                || (!feeds.is_empty()
+                    && last_sync.is_none_or(|at| at.elapsed() >= Duration::from_secs(600)))
+            {
                 if let Ok(all) = sync_feeds(&feeds).await {
                     let _ = app.emit("calendar:update", &all);
                 }
                 last_feeds = feeds;
-                last_sync = std::time::Instant::now();
+                last_sync = Some(std::time::Instant::now());
             }
             let now_ms = chrono::Utc::now().timestamp_millis();
             announced.retain(|(_, start): &(String, i64)| *start >= now_ms);
@@ -384,6 +401,11 @@ mod tests {
         assert_eq!(events[0]["source"], "Google Calendar");
         assert_eq!(events[0]["allDay"], false);
         assert!(events[0]["endMs"].as_i64().unwrap() > events[0]["startMs"].as_i64().unwrap());
+    }
+
+    #[test]
+    fn unescape_ics_preserves_escaped_backslash_before_n() {
+        assert_eq!(unescape_ics(r"line1\nline2\Nline3\,a\;b\\n\\"), "line1\nline2\nline3,a;b\\n\\");
     }
 
     #[test]

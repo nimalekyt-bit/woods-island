@@ -11,7 +11,7 @@
 ![RU / EN](https://img.shields.io/badge/interface-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9%20%7C%20English-18181b?style=flat-square)
 ![Free](https://img.shields.io/badge/access-100%25%20free-2f9e66?style=flat-square)
 
-[**Скачать установщик**](https://github.com/nimalekyt-bit/woods-island/releases/latest) · [**Что нового**](RELEASE_NOTES_1.4.4.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
+[**Скачать установщик**](https://github.com/nimalekyt-bit/woods-island/releases/latest) · [**Что нового**](RELEASE_NOTES_1.4.5.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
 
 [**Сайт Woods Island**](https://island.woodslab.top/) · [**Портфолио автора**](https://me.woodslab.top/) · [**Woods Lab**](https://woodslab.top/) · [**support@woodslab.top**](mailto:support@woodslab.top)
 
@@ -146,13 +146,12 @@ Logitech G435) · нагрузка CPU/GPU/RAM/сети · уведомлени�
 </tr>
 </table>
 
-## Что нового в 1.4.4
+## Что нового в 1.4.5
 
-- Пилюлю можно разместить у верхнего или нижнего края, у панели задач и сразу на нескольких мониторах.
-- Боковой док открывает закреплённые ярлыки. В лаунчере появились поиск приложений и вставка ссылок через `Ctrl+V`.
-- В буфере появилась галерея снимков с крупным предпросмотром. Календарь поддерживает подписки ICS.
-- Исправлены пропадающие треки и обложки. Phone QR восстанавливает связь с известным устройством на прежнем адресе. Снежная шапка покрывает всю верхнюю дугу пилюли.
-- [Полный список изменений](RELEASE_NOTES_1.4.4.md)
+- **Discord Rich Presence:** нативный статус в профиле Discord без токенов — музыка с HD-обложками и прогресс-баром, видео «Смотрит», Pomodoro/таймеры, OBS «В эфире» и питомец Woods Island + новый раздел в Настройках с живым превью и 4 пресетами.
+- **Оптимизация CPU и RAM:** ленивый оверлей скриншотов (−1 процесс WebView2, −24…36 МБ Private RAM), режим Low Memory при скрытии и −10…17% нагрузки на JS-поток без изменения плавности анимаций.
+- **Стабильность и QoL:** исправлена паника при раннем автозапуске Windows в 7 модулях, починены эмодзи и английский тултип в боковом доке, добавлена кнопка очистки горячих клавиш `×`.
+- [Полный список изменений](RELEASE_NOTES_1.4.5.md)
 
 ## Установка
 
@@ -300,13 +299,12 @@ Open-Meteo fallback — zero API keys required.
 </tr>
 </table>
 
-## What's new in 1.4.4
+## What's new in 1.4.5
 
-- Place the pill at the top, bottom, or taskbar, and show it on multiple monitors at once.
-- Open pinned shortcuts from the side dock. Search for Windows apps and paste website links with `Ctrl+V` in the launcher.
-- Browse captures with a large preview in Clipboard and subscribe to ICS feeds in Calendar.
-- Media tracks and artwork refresh reliably. Phone QR reconnects known devices at the same address. The snow cap covers the entire top edge of the pill.
-- [Full release notes](RELEASE_NOTES_1.4.4.md)
+- **Discord Rich Presence:** native Discord profile activity with zero tokens — live music with HD covers & progress bar, Watching video mode, Pomodoro countdowns, OBS Live status, and your Woods Island pet, configured in a dedicated Settings tab with live preview and 4 visual presets.
+- **CPU & RAM optimization:** lazy screenshot overlay (−1 WebView2 process, −24…36 MiB Private RAM), WebView2 Low Memory when hidden, and −10…17% JS main-thread work with identical animation smoothness.
+- **Stability & QoL:** fixed early-boot Windows panics across 7 modules, fixed side-dock emoji/EN tooltips, and added an explicit `×` clear button for hotkeys.
+- [Full release notes](RELEASE_NOTES_1.4.5.md)
 
 ## Install
 

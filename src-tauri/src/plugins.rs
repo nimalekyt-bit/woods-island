@@ -2,7 +2,7 @@
 //! Plugins expose custom Alt+Space commands and optional status badges without arbitrary native code injection.
 use crate::storage;
 use serde_json::{json, Value};
-use std::{fs, io::{ErrorKind, Write}, path::PathBuf};
+use std::{fs, io::{ErrorKind, Write}, path::{Path, PathBuf}};
 
 pub fn plugins_dir() -> PathBuf {
     let dir = storage::get_storage_dir().join("plugins");
@@ -11,8 +11,11 @@ pub fn plugins_dir() -> PathBuf {
 }
 
 pub fn list(disabled: &[String]) -> Vec<Value> {
-    let dir = plugins_dir();
-    let Ok(entries) = fs::read_dir(&dir) else {
+    list_in(&plugins_dir(), disabled)
+}
+
+fn list_in(dir: &Path, disabled: &[String]) -> Vec<Value> {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut result = Vec::new();
@@ -144,7 +147,8 @@ mod tests {
 
     #[test]
     fn lists_declarative_plugin_commands_and_respects_disabled_list() {
-        let dir = plugins_dir().join(format!("test-plugin-{}", crate::media::now_ms()));
+        let root = std::env::temp_dir().join(format!("woods-plugins-test-{}", crate::media::now_ms()));
+        let dir = root.join("unit-plugin");
         fs::create_dir_all(&dir).unwrap();
         let id = format!("unit-{}", crate::media::now_ms());
         fs::write(
@@ -157,10 +161,10 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let active = list(&[]);
+        let active = list_in(&root, &[]);
         assert!(active.iter().any(|p| p["id"] == id && p["enabled"] == true));
-        let disabled = list(std::slice::from_ref(&id));
+        let disabled = list_in(&root, std::slice::from_ref(&id));
         assert!(disabled.iter().any(|p| p["id"] == id && p["enabled"] == false));
-        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(&root);
     }
 }

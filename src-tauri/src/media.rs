@@ -620,7 +620,7 @@ fn matching_online_artwork(data: &Value, artist: &str, title: &str, duration_ms:
     })
 }
 
-async fn fetch_online_artwork(artist: &str, title: &str, duration_ms: u64) -> Option<String> {
+pub(crate) async fn fetch_online_artwork(artist: &str, title: &str, duration_ms: u64) -> Option<String> {
     // Synthetic native fixtures must not search public catalogs for made-up tracks.
     if crate::win::WindowManager::passive_qa() { return None; }
     let term = format!("{} {}", artist, title);
@@ -664,6 +664,14 @@ fn advance_cached_media_position() -> Option<Value> {
         }
     }
     Some(cached.clone())
+}
+
+pub fn cached_media_snapshot() -> Option<Value> {
+    if MEDIA_LOOP_RUNNING.load(Ordering::Acquire) {
+        advance_cached_media_position()
+    } else {
+        cached_media()
+    }
 }
 
 pub fn get_current_media() -> Option<Value> {
@@ -1558,7 +1566,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
             let mut manager_binding: Option<ManagerBinding> = None;
             let mut session_registry = SessionRegistry::default();
             let mut next_manager_retry = Instant::now();
-            let mut last_full_poll = Instant::now() - Duration::from_secs(60);
+            let mut last_full_poll: Option<Instant> = None;
 
             let mut last_key = String::new();
             let mut last_playing = false;
@@ -1634,7 +1642,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
                 let woke_refresh = was_immediate || was_gsmtc || had_actions || !refresh_waiters.is_empty();
                 let need_full_poll = woke_refresh
                     || cover_retry.take_due(Instant::now())
-                    || last_full_poll.elapsed() >= safety_interval
+                    || last_full_poll.is_none_or(|at| at.elapsed() >= safety_interval)
                     || (manager_binding.is_none() && Instant::now() >= next_manager_retry);
 
                 let current = if need_full_poll {
@@ -1650,7 +1658,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
                         &mut session_registry,
                         woke_refresh,
                     );
-                    last_full_poll = Instant::now();
+                    last_full_poll = Some(Instant::now());
 
                     if !rpc_ok && manager_binding.is_some() {
                         session_registry.clear();
@@ -1749,6 +1757,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
                                             "cover": artwork
                                         }),
                                     );
+                                    crate::discord_rpc::notify();
                                 }
                             });
                         }
@@ -1769,6 +1778,7 @@ pub fn start_media_loop(app: tauri::AppHandle) {
                         None => Value::Null,
                     };
                     emit_media_event(&app_clone, "media:update", &payload);
+                    crate::discord_rpc::notify();
                     last_key = key;
                     last_playing = is_playing;
                     last_payload = snapshot;

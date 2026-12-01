@@ -1,10 +1,20 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const rust = await readFile(resolve(root, 'src-tauri/src/lib.rs'), 'utf8');
-const commands = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(rust)[1].match(/\b\w+\b/g);
+const libRust = await readFile(resolve(root, 'src-tauri/src/lib.rs'), 'utf8');
+let extraRust = '';
+try {
+  const cmdDir = resolve(root, 'src-tauri/src/commands');
+  const entries = (await readdir(cmdDir)).filter(f => f.endsWith('.rs')).sort();
+  for (const file of entries) extraRust += '\n' + await readFile(resolve(cmdDir, file), 'utf8');
+} catch {}
+const rust = libRust + extraRust;
+const commands = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(libRust)[1]
+  .split(',')
+  .map(entry => entry.trim().split('::').pop().trim())
+  .filter(entry => /^[a-z][a-z0-9_]*$/.test(entry));
 function split(value) {
   let depth = 0, start = 0, items = [];
   for (let i = 0; i < value.length; i++) {

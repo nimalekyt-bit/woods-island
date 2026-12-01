@@ -80,8 +80,15 @@ function loadSaved(): { extras: ParallelTimer[]; pomodoro: PomodoroState } {
 }
 
 function persist(extras: ParallelTimer[], pomodoro: PomodoroState) {
+  const payload = JSON.stringify({ extras, pomodoro });
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ extras, pomodoro }));
+    localStorage.setItem(STORAGE_KEY, payload);
+  } catch {}
+  try {
+    const internals = (globalThis as { __TAURI_INTERNALS__?: { invoke?: (cmd: string, args: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    if (internals?.invoke) {
+      void internals.invoke("discord_rpc_focus_sync", { json: payload }).catch(() => {});
+    }
   } catch {}
 }
 

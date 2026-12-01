@@ -13,3 +13,5 @@
 *.ico binary
 *.icns binary
 *.exe binary
+runtime/vendor/** linguist-vendored
+runtime/ipc/generated.ts linguist-generated=true

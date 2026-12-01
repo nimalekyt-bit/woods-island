@@ -123,27 +123,44 @@ export function HolidayEffects({
   const snowId = React.useId();
   const resizingUntilRef = React.useRef(0);
   const repaint = React.useRef(() => {});
+  const wakeRef = React.useRef(() => {});
+  const ownerSizeRef = React.useRef<{ width: number; height: number } | null>(null);
   React.useLayoutEffect(() => {
     const parent = container.current?.parentElement;
     if (!parent || !policy.active) return;
+    const owner = container.current?.closest("[data-island]") as HTMLElement | null;
     // Track animated pill dimensions via ref without triggering 60fps React re-renders.
+    const measureOwner = () => {
+      if (!owner) return;
+      const style = getComputedStyle(owner);
+      const ow = parseFloat(style.width) || owner.offsetWidth;
+      const oh = parseFloat(style.height) || owner.offsetHeight;
+      if (ow > 0 && oh > 0) ownerSizeRef.current = { width: ow, height: oh };
+    };
     const syncSize = (w: number, h: number) => {
       if (!(w > 0 && h > 0)) return;
       measured.current = { width: w, height: h };
       live.current.width = w;
       live.current.height = h;
+      measureOwner();
       resizingUntilRef.current = performance.now() + 450;
+      wakeRef.current();
       const current = live.current.policy;
       if (reducedMotion || (!current.fall && current.garland === "off")) repaint.current();
     };
+    measureOwner();
     const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect) syncSize(rect.width, rect.height);
+      for (const entry of entries) {
+        if (entry.target === owner) measureOwner();
+        if (entry.target === parent) syncSize(entry.contentRect.width, entry.contentRect.height);
+      }
     });
     observer.observe(parent);
+    if (owner && owner !== parent) observer.observe(owner);
     return () => {
       observer.disconnect();
       measured.current = null;
+      ownerSizeRef.current = null;
     };
   }, [policy.active, reducedMotion]);
   React.useLayoutEffect(() => { if(reducedMotion) repaint.current(); }, [targetWidth,targetHeight,reducedMotion]);
@@ -185,15 +202,18 @@ export function HolidayEffects({
         w = profile.width;
         h = profile.height;
       } else if (owner) {
-        // Use pre-transform CSS layout dimensions instead of getBoundingClientRect(),
-        // because Settings live preview wraps [data-island] in a CSS `scale(...)`
-        // container and post-transform dimensions double-scale the snow cap and garland.
-        const style = getComputedStyle(owner);
-        const ow = parseFloat(style.width) || owner.offsetWidth;
-        const oh = parseFloat(style.height) || owner.offsetHeight;
-        if (ow > 0 && oh > 0) {
-          w = ow;
-          h = oh;
+        // Use pre-transform CSS layout dimensions cached from ResizeObserver instead
+        // of reading getComputedStyle() on every animation frame.
+        let cached = ownerSizeRef.current;
+        if (!cached) {
+          const style = getComputedStyle(owner);
+          const ow = parseFloat(style.width) || owner.offsetWidth;
+          const oh = parseFloat(style.height) || owner.offsetHeight;
+          if (ow > 0 && oh > 0) cached = ownerSizeRef.current = { width: ow, height: oh };
+        }
+        if (cached) {
+          w = cached.width;
+          h = cached.height;
         }
       }
       const sizeChanged = Math.abs(w - oldWidth) > 0.2 || Math.abs(h - oldHeight) > 0.2;
@@ -330,15 +350,19 @@ export function HolidayEffects({
     };
     repaint.current=()=>draw(performance.now(),true);
     draw(performance.now(),true);
-    if (policy.active && !reducedMotion && (policy.fall || policy.animateGarland && policy.garland !== "off"))
-      stop = subscribeAnimationFrames(draw, () => {
+    if (policy.active && !reducedMotion && (policy.fall || policy.animateGarland && policy.garland !== "off")) {
+      const sub = subscribeAnimationFrames(draw, () => {
         if (performance.now() < resizingUntilRef.current) return 0;
         const p = live.current.policy;
         if (!p.fall && music < 0.04) return 45;
         return 33;
       });
+      stop = sub;
+      wakeRef.current = sub.refresh;
+    }
     return () => {
       stop();
+      wakeRef.current = () => {};
       repaint.current=()=>{};
       context.clearRect(0, 0, node.width, node.height);
     };

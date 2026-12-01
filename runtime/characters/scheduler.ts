@@ -8,6 +8,9 @@ export interface CharacterSchedulerDependencies {
   cancelFrame: (handle: number) => void;
   isHidden: () => boolean;
   onVisibilityChange: (callback: () => void) => () => void;
+  scheduleDelay?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  cancelDelay?: (handle: ReturnType<typeof setTimeout>) => void;
+  now?: () => number;
 }
 interface Subscriber {
   frame: (time: number) => void;
@@ -21,10 +24,18 @@ export function createCharacterScheduler(dependencies: CharacterSchedulerDepende
   const suspendReasons = new Set<string>();
   const suspendListeners = new Set<() => void>();
   let frameHandle: number | null = null;
+  let delayHandle: ReturnType<typeof setTimeout> | null = null;
   let removeVisibilityListener: (() => void) | null = null;
   let disposed = false;
 
+  const cancelDelay = () => {
+    if (delayHandle !== null) {
+      dependencies.cancelDelay?.(delayHandle);
+      delayHandle = null;
+    }
+  };
   const cancel = () => {
+    cancelDelay();
     if (frameHandle !== null) dependencies.cancelFrame(frameHandle);
     frameHandle = null;
   };
@@ -34,9 +45,40 @@ export function createCharacterScheduler(dependencies: CharacterSchedulerDepende
     return false;
   }
 
-  function refresh() {
+  function scheduleNext(referenceTime?: number) {
     if (!runnable()) { cancel(); return; }
-    if (frameHandle === null) frameHandle = dependencies.requestFrame(tick);
+    if (frameHandle !== null) return;
+    if (dependencies.scheduleDelay && dependencies.cancelDelay) {
+      const current = referenceTime ?? dependencies.now?.() ?? performance.now();
+      let minWait = Infinity;
+      for (const subscriber of subscribers) {
+        const every = subscriber.interval();
+        if (every >= STILL_INTERVAL_MS) continue;
+        if (every <= 20 || subscriber.last === 0) {
+          minWait = 0;
+          break;
+        }
+        const wait = subscriber.last + every - current;
+        if (wait < minWait) minWait = wait;
+      }
+      if (minWait > 14 && Number.isFinite(minWait)) {
+        if (delayHandle === null) {
+          const delayMs = Math.max(1, Math.floor(minWait - 8));
+          delayHandle = dependencies.scheduleDelay(() => {
+            delayHandle = null;
+            if (runnable() && frameHandle === null) {
+              frameHandle = dependencies.requestFrame(tick);
+            }
+          }, delayMs);
+        }
+        return;
+      }
+      cancelDelay();
+    }
+    frameHandle = dependencies.requestFrame(tick);
+  }
+  function refresh() {
+    scheduleNext();
   }
   function tick(time: number) {
     frameHandle = null;
@@ -49,7 +91,7 @@ export function createCharacterScheduler(dependencies: CharacterSchedulerDepende
           subscriber.frame(time);
         }
       });
-    } finally { refresh(); }
+    } finally { scheduleNext(time); }
   }
   function subscribe(frame: Subscriber['frame'], interval: Subscriber['interval']): AnimationSubscription {
     const subscriber = { frame, interval, last: 0 };
@@ -105,11 +147,14 @@ export function animationInterval(mood: CharacterMood, still = false): number {
 const sharedScheduler = createCharacterScheduler({
   requestFrame: callback => requestAnimationFrame(callback),
   cancelFrame: handle => cancelAnimationFrame(handle),
+  scheduleDelay: (callback, ms) => setTimeout(callback, ms),
+  cancelDelay: handle => clearTimeout(handle),
+  now: () => performance.now(),
   isHidden: () => typeof document !== 'undefined' && document.hidden,
   onVisibilityChange: callback => {
     if (typeof document === 'undefined') return () => {};
     document.addEventListener('visibilitychange', callback);
-    return () => document.removeEventListener('visibilitychange', callback);
+    return () => { document.removeEventListener('visibilitychange', callback); };
   },
 });
 export const subscribeAnimationFrames = sharedScheduler.subscribe;

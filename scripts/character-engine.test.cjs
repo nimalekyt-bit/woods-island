@@ -120,6 +120,41 @@ test('One RAF handles subscribers, still refresh, visibility, multiple suspensio
   assert.equal(animationInterval('sleep'),66); assert.equal(animationInterval('music',true),STILL_INTERVAL_MS);
 });
 
+test('Low-frequency subscribers sleep via delay timer instead of spinning VSync RAF and wake immediately on refresh', () => {
+  const rafs = new Map(), delays = new Map();
+  let id = 0, now = 100, every = 42;
+  const scheduler = createCharacterScheduler({
+    requestFrame: cb => { rafs.set(++id, cb); return id; },
+    cancelFrame: h => rafs.delete(h),
+    scheduleDelay: (cb, ms) => { const h = ++id; delays.set(h, { cb, ms }); return h; },
+    cancelDelay: h => delays.delete(h),
+    now: () => now,
+    isHidden: () => false,
+    onVisibilityChange: () => () => {},
+  });
+  const drawn = [];
+  const sub = scheduler.subscribe(t => drawn.push(t), () => every);
+  // First frame always schedules RAF immediately.
+  assert.equal(rafs.size, 1); assert.equal(delays.size, 0);
+  const runRaf = t => { now = t; const cbs = [...rafs.values()]; rafs.clear(); cbs.forEach(cb => cb(t)); };
+  runRaf(100);
+  assert.deepEqual(drawn, [100]);
+  // After drawing at 42ms cadence, scheduler sleeps with a delay timer (~34ms) instead of spinning RAF.
+  assert.equal(rafs.size, 0); assert.equal(delays.size, 1);
+  assert.equal([...delays.values()][0].ms, 34);
+  // Switching to high-frequency (resize/music/hover) and calling refresh cancels the timer and queues RAF immediately.
+  every = 16; sub.refresh();
+  assert.equal(delays.size, 0); assert.equal(rafs.size, 1);
+  runRaf(116);
+  assert.deepEqual(drawn, [100, 116]);
+  // Returning to idle 42ms resumes delay-backed scheduling; suspend cancels cleanly.
+  every = 42; runRaf(132);
+  assert.equal(delays.size, 1);
+  scheduler.suspend('hidden', true);
+  assert.equal(delays.size, 0); assert.equal(rafs.size, 0);
+  sub(); scheduler.dispose();
+});
+
 test('Native cursor honors mouse grace, viewport offset, null and listener cleanup', () => {
   let time = 500, mouse, removed = false;
   const cursor = createCursorTracker({ now: () => time, viewportWidth: () => 1000, onMouseMove: callback => { mouse = callback; return () => { removed = true; }; } });

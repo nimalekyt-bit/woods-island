@@ -76,6 +76,7 @@ pub struct DockConfig {
     pub scale: f64,
     pub capture_visible: bool,
     pub fullscreen_hidden: bool,
+    pub empty_label: String,
     pub items: Vec<DockAppItem>,
 }
 
@@ -91,6 +92,7 @@ impl Default for DockConfig {
             scale: 1.0,
             capture_visible: false,
             fullscreen_hidden: false,
+            empty_label: "Лаунчер".into(),
             items: Vec::new(),
         }
     }
@@ -528,7 +530,8 @@ unsafe fn show_tooltip(
         w!("Segoe UI"),
     );
     let old_font = SelectObject(hdc, hfont);
-    let mut wide: Vec<u16> = label.chars().take(36).map(|c| c as u16).collect();
+    let truncated: String = label.chars().take(36).collect();
+    let mut wide: Vec<u16> = truncated.encode_utf16().collect();
     let mut calc = RECT::default();
     let _ = DrawTextW(hdc, &mut wide, &mut calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
     let pad_x = (11.0 * s).round() as i32;
@@ -663,7 +666,7 @@ impl DockRuntime {
             return;
         };
         let label = if self.cached.is_empty() {
-            "Лаунчер"
+            if self.cfg.empty_label.is_empty() { "Лаунчер" } else { self.cfg.empty_label.as_str() }
         } else if let Some(item) = self.cached.get(idx) {
             item.item.name.as_str()
         } else {

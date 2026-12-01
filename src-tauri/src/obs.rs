@@ -55,6 +55,12 @@ pub async fn action(port:u16,what:&str,on:bool)->Result<(),String>{
     let kind=match (what,on){("stream",true)=>"StartStream",("stream",false)=>"StopStream",("record",true)=>"StartRecord",("record",false)=>"StopRecord",("pause",true)=>"PauseRecord",("pause",false)=>"ResumeRecord",_=>return Err("Unknown OBS action".into())};
     let mut socket=connect(port).await?;request(&mut socket,kind).await?;let _=socket.close(None).await;Ok(())
 }
+static LAST_STATUS: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
+
+pub fn latest() -> Value {
+    LAST_STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn start_loop(app:tauri::AppHandle,state:std::sync::Arc<crate::AppState>){
     tauri::async_runtime::spawn(async move{
         let mut previous=Value::Null;
@@ -62,7 +68,16 @@ pub fn start_loop(app:tauri::AppHandle,state:std::sync::Arc<crate::AppState>){
             let settings=state.settings.lock().unwrap().clone();
             if settings["obsStatus"].as_bool().unwrap_or(false){
                 let status=self::state(settings["obsPort"].as_u64().unwrap_or(4455) as u16).await;
-                if status!=previous{let _=app.emit("obs:state",&status);previous=status;}
+                if status!=previous{
+                    *LAST_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = status.clone();
+                    let _=app.emit("obs:state",&status);
+                    crate::discord_rpc::notify();
+                    previous=status;
+                }
+            } else if !previous.is_null() {
+                *LAST_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Value::Null;
+                crate::discord_rpc::notify();
+                previous = Value::Null;
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }

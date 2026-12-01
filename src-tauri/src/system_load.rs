@@ -101,7 +101,7 @@ fn gpu_wildcard(query: isize) -> Option<Vec<u16>> {
 struct Gpu {
     query: isize,
     counters: BTreeMap<String, isize>,
-    expanded: Instant,
+    expanded: Option<Instant>,
     wildcard: Option<Vec<u16>>,
 }
 impl Drop for Gpu {
@@ -120,15 +120,15 @@ impl Gpu {
         Some(Self {
             query,
             counters: BTreeMap::new(),
-            expanded: Instant::now() - Duration::from_secs(60),
+            expanded: None,
             wildcard: gpu_wildcard(query),
         })
     }
     fn refresh(&mut self) {
-        if self.expanded.elapsed() < Duration::from_secs(10) {
+        if self.expanded.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
             return;
         }
-        self.expanded = Instant::now();
+        self.expanded = Some(Instant::now());
         GPU_EXPANSIONS.fetch_add(1, Ordering::Relaxed);
         if self.wildcard.is_none() {
             self.wildcard = gpu_wildcard(self.query);
