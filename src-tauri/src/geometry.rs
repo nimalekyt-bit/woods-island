@@ -1,6 +1,6 @@
 //! Island geometry, DPI/TextScale zoom calculation, and native mirror/dock synchronization.
 
-use crate::{dock, mirror, visibility, win, AppState, ISLAND_FULLSCREEN};
+use crate::{dock, mirror, placement, visibility, win, AppState, ISLAND_FULLSCREEN};
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
@@ -38,6 +38,9 @@ pub(crate) fn island_zoom(settings: &Value) -> f64 {
 }
 
 pub(crate) fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    if placement::dragging() {
+        return Ok(());
+    }
     let window = app.get_window("main").ok_or("Main window unavailable")?;
     let settings = state.settings.lock().unwrap().clone();
     let text_scale = windows_text_scale_factor();
@@ -69,8 +72,34 @@ pub(crate) fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result
     let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0 as _);
     let previous_anchor = win::WindowManager::resolved_anchor();
     let previous_height = win::WindowManager::layout_viewport_height(hwnd);
+    let previous_canvas = win::WindowManager::placed_canvas();
     let pos_mode = settings["positionMode"].as_str().unwrap_or("top");
-    let resolved = win::WindowManager::position_on_monitor_anchored(
+    let flush = settings["positionFlush"] == true;
+    let notch = settings["style"] == "notch";
+    crate::taskbar_placement::request(app);
+    let mut screen = placement::Screen::new(monitor);
+    let scale = monitor.scale_factor() * zoom;
+    let dock_top = (pos_mode == "top" && !flush)
+        .then(|| crate::appbar::dock_top(monitor.position().x, monitor.position().y)).flatten();
+    if let Some(top) = dock_top { screen.work.top = top; }
+    let position = placement::Placement::read(&settings).or_else(|| {
+        if !notch { return None; }
+        let edge = match pos_mode {
+            "bottom" => placement::Edge::Bottom,
+            "top" if dock_top.is_none() && screen.work.top > screen.bounds.top => placement::Edge::Top,
+            "auto" if screen.bar.as_ref().is_some_and(|bar| bar.edge == placement::Edge::Top && !bar.autohide) => placement::Edge::Bottom,
+            _ => return None,
+        };
+        let width = f64::from((screen.work.right - screen.work.left).max(1));
+        let offset = settings["offsetX"].as_i64().unwrap_or(0).clamp(-10000, 10000);
+        Some(placement::Placement { edge, x: (0.5 + offset as f64 * scale / width).clamp(0., 1.),
+            y: if edge == placement::Edge::Bottom { 1.0 } else { 0.0 } })
+    });
+    let placed = position.map(|position| screen.resolve(position, flush || notch, scale));
+    let resolved = if let Some(canvas) = placed {
+        win::WindowManager::position_placed_canvas(hwnd, canvas)?;
+        canvas.placement.edge.name()
+    } else { win::WindowManager::position_on_monitor_anchored(
         hwnd,
         monitor.position().x,
         monitor.position().y,
@@ -82,13 +111,38 @@ pub(crate) fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result
         settings["underTaskbar"].as_bool().unwrap_or(true),
         state.is_tall.load(Ordering::Relaxed),
         pos_mode,
-    );
-    let _ = app.emit("island:anchor", resolved);
+    ) };
+    if previous_anchor != resolved {
+        let _ = app.emit_to("main", "island:anchor", resolved);
+    }
+    if previous_canvas != placed {
+        let _ = app.emit_to("main", "island:placement", placed.map(|canvas| canvas.layout()));
+    }
     let rect = *state.island_rect.lock().unwrap();
     let at_bottom = |anchor| matches!(anchor, "bottom" | "taskbar");
     let valid_rect = if state.is_tucked.load(Ordering::Relaxed) {
         None
-    } else if rect.w > 20 && rect.h > 10 {
+    } else if rect.w > 20 && rect.h > 10 && placed.is_some() {
+        let canvas = placed.unwrap();
+        let scale = monitor.scale_factor() * zoom;
+        let width = f64::from(canvas.bounds.right - canvas.bounds.left) / scale;
+        let height = f64::from(canvas.bounds.bottom - canvas.bounds.top) / scale;
+        let left = match canvas.placement.edge {
+            placement::Edge::Left => if canvas.flush { 0 } else { 14 },
+            placement::Edge::Right => (width as i32 - rect.w - if canvas.flush { 0 } else { 14 }).max(0),
+            _ => ((width * canvas.x) as i32 - rect.w / 2).clamp(0, (width as i32 - rect.w).max(0)),
+        };
+        let top = match canvas.placement.edge {
+            placement::Edge::Top => if canvas.flush { 0 } else { 8 },
+            placement::Edge::Bottom => (height as i32 - rect.h - if canvas.flush { 0 } else { 18 }).max(0),
+            _ => ((height * canvas.y) as i32 - rect.h / 2).clamp(0, (height as i32 - rect.h).max(0)),
+        };
+        if previous_canvas == placed {
+            Some((rect.x, rect.y, rect.x + rect.w, rect.y + rect.h))
+        } else {
+            Some((left, top, left + rect.w, top + rect.h))
+        }
+    } else if rect.w > 20 && rect.h > 10 && previous_canvas.is_none() {
         let height = win::WindowManager::layout_viewport_height(hwnd).unwrap_or(480.).round() as i32;
         let y = if at_bottom(resolved) {
             let inset = if at_bottom(previous_anchor) {
@@ -104,7 +158,12 @@ pub(crate) fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result
         };
         Some((rect.x.max(0), y, rect.x + rect.w, y + rect.h))
     } else {
-        Some((240, 0, 520, 48))
+        let scale = monitor.scale_factor() * zoom;
+        let width = win::WindowManager::get_window_rect(hwnd)
+            .map_or(760, |r| (f64::from(r.right - r.left) / scale) as i32);
+        let height = win::WindowManager::layout_viewport_height(hwnd).unwrap_or(480.) as i32;
+        let y = if at_bottom(resolved) { (height - 70).max(0) } else { 0 };
+        Some(((width / 2 - 140).max(0), y, width / 2 + 140, y + 48))
     };
     win::WindowManager::update_island_region(hwnd, valid_rect);
     sync_multi_monitor_mirrors(
@@ -123,6 +182,9 @@ pub(crate) fn apply_island_geometry(app: &AppHandle, state: &AppState) -> Result
         monitor.size().height as i32,
         monitor.scale_factor(),
     );
+    if settings["snowScreen"].as_bool() == Some(true) {
+        crate::snow_surface::refresh();
+    }
     Ok(())
 }
 
@@ -142,6 +204,7 @@ pub(crate) fn sync_side_dock(
         return;
     }
     let side = dock::DockSide::parse(settings["launcherDockSide"].as_str().unwrap_or("right"));
+    let area = placement::work_area(mon_left, mon_top, mon_width, mon_height);
     let hide_fs = settings["hideInFullscreen"].as_bool().unwrap_or(true);
     let fullscreen_hidden = hide_fs && ISLAND_FULLSCREEN.load(Ordering::Relaxed);
     let items = {
@@ -156,13 +219,14 @@ pub(crate) fn sync_side_dock(
     dock::sync(dock::DockConfig {
         enabled: true,
         side,
-        mon_left,
-        mon_top,
-        mon_width,
-        mon_height,
+        mon_left: area.left,
+        mon_top: area.top,
+        mon_width: area.right - area.left,
+        mon_height: area.bottom - area.top,
         scale,
         capture_visible: settings["captureVisible"].as_bool().unwrap_or(false),
         fullscreen_hidden,
+        island_hwnd: state.main_hwnd.lock().unwrap().unwrap_or_default(),
         empty_label,
         items,
     });
@@ -217,16 +281,19 @@ pub(crate) fn sync_multi_monitor_mirrors(
         source_hwnd: hwnd_val,
         source_scale: active_scale,
         source_visual: win::WindowManager::visual_bounds_snapshot(),
+        source_hit: win::WindowManager::hit_bounds(),
         source_height: win::WindowManager::hit_height(),
         source_layout_height: win::WindowManager::base_canvas_height(),
         anchor: win::WindowManager::resolved_anchor().to_string(),
+        placement: win::WindowManager::placed_canvas().map(|canvas| canvas.placement),
+        flush: win::WindowManager::placed_canvas().is_some_and(|canvas| canvas.flush),
         offset_x: settings["offsetX"].as_i64().unwrap_or(0).clamp(-10000, 10000) as i32,
         under_taskbar: settings["underTaskbar"].as_bool().unwrap_or(true),
         capture_visible: settings["captureVisible"].as_bool().unwrap_or(false),
-        active_visible: !tucked && !hidden,
+        active_visible: !tucked && !hidden && !placement::dragging(),
         expanded,
         resume_after: None,
-        zoom: settings["scale"].as_f64().unwrap_or(100.).clamp(80., 200.) / 100.,
+        zoom: win::WindowManager::zoom(),
         monitors: secondary,
     });
 }

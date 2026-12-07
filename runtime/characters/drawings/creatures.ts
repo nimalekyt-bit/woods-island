@@ -536,6 +536,7 @@ interface LegsState {
   e2: SVGPathElement;
   z: SVGTextElement;
   q: LegsPose | null;
+  lastStep?: number;
 
 }
 export const legsDrawing: DrawnCharacter = {
@@ -599,24 +600,28 @@ draw(pose, timeMs, elapsedMs) {
           (i = { a1: 6 * Math.sin(timeMs / 2600), b1: 4, a2: -6 * Math.sin(timeMs / 2600), b2: -4, jump: 0 }),
           (i.jump += pose.poke * 10),
           (this.q ||= { ...i }));
-        for (const key of LEGS_KEYS) this.q[key] += (i[key] - this.q[key]) * 0.2;
+        if (!pose.legOffsetsY || this.lastStep !== timeMs) {
+          for (const key of LEGS_KEYS) this.q[key] += (i[key] - this.q[key]) * 0.2;
+          this.lastStep = timeMs;
+        }
         let a = this.q,
           o = -a.jump;
         this.g2.setAttribute(`transform`, String(`translate(0,${o})`));
-        let s = (e: number, t: number, n: number): [[number, number], [number, number], number] => {
+        let s = (e: number, t: number, n: number, ground: number): [[number, number], [number, number], number] => {
           let r = (t * Math.PI) / 180,
             i = ((t + n) * Math.PI) / 180,
-            a: [number, number] = [e + Math.sin(r) * 13, 30 + Math.cos(r) * 13 + o];
+            a: [number, number] = [e + Math.sin(r) * 13, 30 + Math.cos(r) * 13 + ground];
           return [a, [a[0] + Math.sin(i) * 13, a[1] + Math.cos(i) * 13], i];
         };
         [
           [-18, a.a1, a.b1],
           [18, a.a2, a.b2],
         ].forEach(([t, n, r], i) => {
-          let [a, c, l] = s(t, n, r);
+          const ground = o + (pose.legOffsetsY?.[i] ?? 0);
+          let [a, c, l] = s(t, n, r, ground);
           this.legs[i].setAttribute(
             `d`,
-            String(`M${t},${28 + o} L${a[0].toFixed(1)},${a[1].toFixed(1)} L${c[0].toFixed(1)},${c[1].toFixed(1)}`),
+            String(`M${t},${28 + ground} L${a[0].toFixed(1)},${a[1].toFixed(1)} L${c[0].toFixed(1)},${c[1].toFixed(1)}`),
           );
           let u = i ? 1 : -1;
           (this.shoes[i].setAttribute(`d`, String(roundedPath(c[0] + u * 2.5, c[1] + 1.5, 11, 6.5))),
@@ -627,13 +632,13 @@ draw(pose, timeMs, elapsedMs) {
             ));
         });
         let c = moodEyeShape(pose.s);
-        if ((pose.h || 30) > 40 || pose.face === !1) (this.e1.setAttribute(`d`, String(``)), this.e2.setAttribute(`d`, String(``)));
+        if (((pose.h || 30) > 40 && pose.faceOffsetY === undefined) || pose.face === !1) (this.e1.setAttribute(`d`, String(``)), this.e2.setAttribute(`d`, String(``)));
         else {
-          let t = Math.max(8, 13 + o * 0.45 + pose.ly * 0.6);
+          let t = Math.max(8, 13 + o * 0.45 + pose.ly * 0.6) + (pose.faceOffsetY ?? 0);
           (drawEye(this.e1, -12 + pose.lx * 1.2, t, c, pose.blink, `#F1EFE8`, 6.5, 11),
             drawEye(this.e2, 12 + pose.lx * 1.2, t, c, pose.blink, `#F1EFE8`, 6.5, 11));
         }
-        drawSleepSymbol(this.z, pose.s === `sleep`, 20, 22, timeMs);
+        drawSleepSymbol(this.z, pose.s === `sleep`, 20, 22 + (pose.faceOffsetY ?? 0), timeMs);
       }
 })
 };

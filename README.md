@@ -11,7 +11,7 @@
 ![RU / EN](https://img.shields.io/badge/interface-%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9%20%7C%20English-18181b?style=flat-square)
 ![Free](https://img.shields.io/badge/access-100%25%20free-2f9e66?style=flat-square)
 
-[**Скачать установщик**](https://github.com/nimalekyt-bit/woods-island/releases/latest) · [**Что нового**](RELEASE_NOTES_1.4.5.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
+[**Скачать установщик**](https://github.com/nimalekyt-bit/woods-island/releases/latest) · [**Что нового**](RELEASE_NOTES_1.4.6.md) · [**Сообщить об ошибке**](https://github.com/nimalekyt-bit/woods-island/issues/new/choose) · [**Telegram**](https://t.me/woodskilla)
 
 [**Сайт Woods Island**](https://island.woodslab.top/) · [**Портфолио автора**](https://me.woodslab.top/) · [**Woods Lab**](https://woodslab.top/) · [**support@woodslab.top**](mailto:support@woodslab.top)
 
@@ -146,12 +146,12 @@ Logitech G435) · нагрузка CPU/GPU/RAM/сети · уведомлени�
 </tr>
 </table>
 
-## Что нового в 1.4.5
+## Что нового в 1.4.6
 
-- **Discord Rich Presence:** нативный статус в профиле Discord без токенов — музыка с HD-обложками и прогресс-баром, видео «Смотрит», Pomodoro/таймеры, OBS «В эфире» и питомец Woods Island + новый раздел в Настройках с живым превью и 4 пресетами.
-- **Оптимизация CPU и RAM:** ленивый оверлей скриншотов (−1 процесс WebView2, −24…36 МБ Private RAM), режим Low Memory при скрытии и −10…17% нагрузки на JS-поток без изменения плавности анимаций.
-- **Стабильность и QoL:** исправлена паника при раннем автозапуске Windows в 7 модулях, починены эмодзи и английский тултип в боковом доке, добавлена кнопка очистки горячих клавиш `×`.
-- [Полный список изменений](RELEASE_NOTES_1.4.5.md)
+- Перетащи остров к краю или в свободную точку. В настройках есть пресеты, а Shift + щелчок по свёрнутому острову переключает отступ.
+- Сбоку наведи на обложку, чтобы прочитать название трека, исполнителя и текущую строку песни в режиме «С текстом».
+- Снег и гирлянда следуют за эквалайзером. Открытая панель над панелью задач скругляет все углы.
+- [Полный список изменений](RELEASE_NOTES_1.4.6.md)
 
 ## Установка
 
@@ -299,12 +299,12 @@ Open-Meteo fallback — zero API keys required.
 </tr>
 </table>
 
-## What's new in 1.4.5
+## What's new in 1.4.6
 
-- **Discord Rich Presence:** native Discord profile activity with zero tokens — live music with HD covers & progress bar, Watching video mode, Pomodoro countdowns, OBS Live status, and your Woods Island pet, configured in a dedicated Settings tab with live preview and 4 visual presets.
-- **CPU & RAM optimization:** lazy screenshot overlay (−1 WebView2 process, −24…36 MiB Private RAM), WebView2 Low Memory when hidden, and −10…17% JS main-thread work with identical animation smoothness.
-- **Stability & QoL:** fixed early-boot Windows panics across 7 modules, fixed side-dock emoji/EN tooltips, and added an explicit `×` clear button for hotkeys.
-- [Full release notes](RELEASE_NOTES_1.4.5.md)
+- Drag the island to an edge or a free spot. Settings offers presets. Shift-click the folded island to toggle the gap at the edge.
+- Hover over the artwork at the side to read the title and artist. Lyrics mode adds the current line.
+- Snow and garland follow the equalizer. The open panel rounds all four corners when it lifts above the taskbar.
+- [Full release notes](RELEASE_NOTES_1.4.6.md)
 
 ## Install
 

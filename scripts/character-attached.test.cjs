@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadTypeScript } = require('./load-runtime-typescript.cjs');
-const { attachedCharacterLayout, attachedVisualInsets } = loadTypeScript('runtime/characters/attached-layout.ts');
+const { attachedCharacterLayout, attachedLegOffsets, attachedVisualInsets } = loadTypeScript('runtime/characters/attached-layout.ts');
 const { tailDrawing } = loadTypeScript('runtime/characters/drawings/creatures.ts');
 
 function tailFixture() {
@@ -63,6 +63,17 @@ test('Tail paint including stroked curves and tip fits the expanded SVG in every
       }
     }
   }
+});
+
+test('Each leg follows the nearest part of the live belly, including a mirrored pose', () => {
+  const contour = { direction:'down', width:240, height:336,
+    points: [[-100,336],[-18,328],[18,341],[100,336]] };
+  assert.deepEqual(attachedLegOffsets(240,336,1,1,[32,32],contour), [-8,5]);
+  assert.deepEqual(attachedLegOffsets(240,336,1,-1,[32,32],contour), [5,-8]);
+  assert.deepEqual(attachedLegOffsets(240,336,1,1,[32,32]), [0,0]);
+  const roundedSide = attachedLegOffsets(52,128,.8,1,[26,0]);
+  assert(roundedSide[0] < -4);
+  assert.equal(roundedSide[1],0);
 });
 
 test('Legacy native 28px right/30px bottom padding clips a real tail frame', () => {

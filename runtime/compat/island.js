@@ -2,7 +2,8 @@ import { evaluateMath as FA, formatCalcNumber as IA, convertUnits as HA, convert
 import { QRCode as Hk } from "../vendor/qrcode.js";
 import { countTextStats as uA, textTransforms as dA } from "./text-tools.js";
 import { ma, ga, va, ya, ba, Sa, wa, Ea, Oa, Aa, Pa, Ia, Ra, Ba, Ha, Wa, Ka, Ja, Xa, Qa, eo, to, no, ro, oo, co, uo, po, mo, ho, go, _o, yo, Co, To, jo, No, Lo, zo, Vo, Uo, Go, qo, Yo, Zo, $o, ts, rs, is, as, cs, us, fs, ps, ms, gs, bs, Ss, ws, Es } from "./island-icons.js";
-import { useTimerLabelCharacters } from './home.js';
+import { SidePill, useTimerLabelCharacters } from './home.js';
+import { SIDE_TRACK_LEAVE, SIDE_TRACK_RECT } from '../components/SideTrackIdentity';
 import { BatteryEdgeBar } from '../components/BatteryEdgeBar';
 import { CalendarDays, Clipboard as ClipboardList, Images } from '../components/settings-icons';
 import { RecentCapturesStrip } from '../components/RecentCapturesStrip';
@@ -29,19 +30,24 @@ import { PhonePanel, PhoneIcon } from '../phone/PhonePanel';
 import { ProviderIcon } from '../web-ai/ProviderIcon';
 import { ShelfObject, ShelfRow } from '../phone/ShelfArtwork';
 import { phoneState, phoneLinked } from '../phone/state';
-import { HolidayEffects } from '../holidays/HolidayEffects';
+import { HolidayEffects, useHolidayClock, useReducedMotion as useSystemReducedMotion } from '../holidays/HolidayEffects';
+import { holidayPolicy } from '../holidays/model';
 import { calculateIslandGeometry, agentQuestionHeight as dj } from '../island/geometry';
 import { WeatherPlaces } from '../weather/WeatherPlaces';
 import { focusInputAfterActivation } from '../island/input-focus';
 import { useBottomPull } from '../island/bottom-pull';
+import { openingDirection, openingVector, fitPlacedPanel, isSidePlacement, readPlacedLayout, SIDE_PILL_WIDTH, SIDE_PILL_MIN_HEIGHT } from '../island/placement';
+import { usePlacementDrag } from '../island/usePlacementDrag';
+import { attachedVisualInsets } from '../characters/attached-layout';
+import '../island/placement.css';
 import { useWebAiStatus } from '../web-ai/use-status';
 import { statusText } from '../web-ai/status';
 import { SitePermissions } from '../web-ai/SitePermissions';
-import { LIQUID_FOLDED, updateSizeHistory, selectSizeTransition } from '../island/transitions';
+import { LIQUID_FOLDED, PLACED_PANEL, PLACED_COMPACT, updateSizeHistory, selectSizeTransition } from '../island/transitions';
 import { LIQUID_SPECTRUM_BOTTOM } from '../characters/liquid';
 import { k as subscribeEvent } from './shared.js';
 import { createMediaEventController } from '../media/events';
-import { createIslandInteractions, hasPersistentActivity } from '../island/interactions';
+import { clickLiftsPanel, createIslandInteractions, hasPersistentActivity } from '../island/interactions';
 import { LazyNoteEditor as ek } from '../components/LazyNoteEditor';
 import { ProgramIcon } from '../components/ProgramIcon';
 import { invoke as peripheralInvoke } from '../ipc/client';
@@ -5931,7 +5937,7 @@ ${e.active === null ? o(`Клик — выбрать команду VPN`, `Click
     ],
   });
 }
-function jA() {
+function jA({ placed = false }) {
   let e = useIslandStore((e) => e.tab),
     overlayView = useIslandStore((e) => e.overlayView),
     t = useIslandStore((e) => e.setTab),
@@ -6049,7 +6055,7 @@ function jA() {
         (0, jsxRuntime.jsx)(`div`, {
           className: `relative mt-3 min-h-0 flex-1`,
           children: (0, jsxRuntime.jsx)(Wt, {
-            mode: `popLayout`,
+            mode: placed ? 'sync' : `popLayout`,
             initial: !1,
             children: (0, jsxRuntime.jsx)(
               Et.div,
@@ -8015,8 +8021,59 @@ function wj({ peek: e }) {
       });
   }
 }
+function CompactPeek({ peek, vertical, onOpen }) {
+  const type = peek.kind;
+  const picture = type === 'copied' && peek.clip?.kind === 'image';
+  const phrase = (ru, en) => o(ru, en);
+  let icon = Ea, label = phrase('Событие', 'Event'), detail = '', image;
+  switch (type) {
+    case 'layout': icon = pn; label = peek.code; detail = phrase('Раскладка', 'Keyboard layout'); break;
+    case 'caps': label = 'Caps'; detail = peek.on ? phrase('Вкл.', 'On') : phrase('Выкл.', 'Off'); break;
+    case 'volume': icon = peek.muted ? $e : xn; label = peek.muted ? phrase('Тихо', 'Muted') : `${Math.round(peek.level * 100)}%`; break;
+    case 'device': icon = ho; label = phrase('Звук', 'Audio'); detail = peek.name; break;
+    case 'copied':
+      icon = ClipboardList;
+      label = picture ? phrase('Картинка', 'Image') : phrase('Буфер', 'Clipboard');
+      detail = picture ? `${peek.clip.width}×${peek.clip.height}` : peek.clip?.preview;
+      image = picture ? peek.clip.thumb : undefined;
+      break;
+    case 'screenshot': icon = Images; label = phrase('Снимок', 'Capture'); break;
+    case 'recorded': icon = Cn; label = phrase('Запись', 'Recording'); break;
+    case 'ocr': case 'dictated': icon = bn; label = phrase('Текст', 'Text'); detail = peek.text; break;
+    case 'qr': icon = An; label = 'QR'; detail = peek.text; break;
+    case 'color': label = peek.hex ?? phrase('Цвет', 'Color'); break;
+    case 'shelf': icon = Hn; label = phrase('Полка', 'Shelf'); detail = peek.name; break;
+    case 'launcher': icon = uo; label = phrase('Запуск', 'Launcher'); detail = peek.name; break;
+    case 'phone': icon = PhoneIcon; label = phrase('Телефон', 'Phone'); detail = peek.text || peek.name; break;
+    case 'mic': case 'micMuted': icon = peek.muted ? Lo : jn; label = phrase('Микр.', 'Mic'); detail = peek.apps?.join(', '); break;
+    case 'cam': icon = Cn; label = phrase('Камера', 'Camera'); detail = peek.apps?.join(', '); break;
+    case 'vpn': icon = peek.vpn?.active ? cs : us; label = 'VPN'; detail = peek.vpn?.active ? phrase('Вкл.', 'On') : phrase('Выкл.', 'Off'); break;
+    case 'download': icon = je; label = phrase('Загружено', 'Downloaded'); detail = peek.file?.name; image = peek.file?.icon; break;
+    case 'update': case 'news': icon = fr; label = phrase('Версия', 'Version'); detail = peek.info?.version ?? peek.version; break;
+    case 'notification': label = peek.note?.app || phrase('Входящие', 'Inbox'); detail = peek.note?.title || peek.note?.body; image = peek.note?.icon; break;
+    case 'agent': case 'agentAsk': case 'chat': icon = fr; label = 'AI'; detail = peek.agent?.message || peek.text || (type === 'agentAsk' ? phrase('Вопрос', 'Question') : ''); break;
+    case 'timer': label = phrase('Таймер', 'Timer'); detail = peek.timer?.label ?? peek.label; break;
+    case 'reminder': icon = CalendarDays; label = phrase('Напомн.', 'Reminder'); detail = peek.reminder?.title ?? peek.title; break;
+    case 'weather': label = phrase('Погода', 'Weather'); detail = peek.title; break;
+    case 'peripheralEvent': icon = ho; label = peek.device?.percent == null ? phrase('Устр-во', 'Device') : `${peek.device.percent}%`; detail = peek.device?.name; break;
+    case 'done': icon = _r; label = peek.compactLabel || phrase('Готово', 'Done'); detail = peek.compactDetail || peek.label; break;
+    case 'error': icon = Ia; label = phrase('Ошибка', 'Error'); detail = peek.message; break;
+    case 'pro': icon = fr; label = phrase('Функция', 'Feature'); detail = Xn(peek.feature); break;
+  }
+  const title = [label, detail].filter(Boolean).join(' · ');
+  return jsxRuntime.jsxs('button', {
+    type: 'button', className: 'wi-compact-peek', 'data-compact-peek': type,
+    'data-vertical': vertical || undefined, title, 'aria-label': title,
+    onClick: event => { event.stopPropagation(); onOpen(); },
+    children: [
+      image ? jsxRuntime.jsx('img', { src: image, alt: '', draggable: false }) : jsxRuntime.jsx(icon, { size: 15, 'aria-hidden': true }),
+      jsxRuntime.jsx('span', { children: label }),
+      detail && type !== 'layout' && jsxRuntime.jsx('small', { children: detail }),
+    ],
+  });
+}
 var jj = 428;
-function Mj() {
+function Mj(placed) {
   let e = useIslandStore(
     (e) =>
       e.expanded && (
@@ -8026,6 +8083,7 @@ function Mj() {
   );
   const anchor = useIslandStore(state => state.anchorMode);
   (0, ReactRuntime.useEffect)(() => {
+    if (placed) return;
     if (e) {
       u.islandTall(!0);
       return;
@@ -8034,14 +8092,14 @@ function Mj() {
       n = () => {
         const rect = document.querySelector('[data-island]')?.getBoundingClientRect();
         const bottom = anchor === 'bottom' || anchor === 'taskbar';
-        if (!rect || (bottom ? rect.height : rect.bottom) <= jj) {
+        if (!rect || (bottom || useIslandStore.getState().placedLayout ? rect.height : rect.bottom) <= jj) {
           ((t = 0), u.islandTall(!1));
           return;
         }
         t = requestAnimationFrame(n);
       };
     return (n(), () => cancelAnimationFrame(t));
-  }, [e, anchor]);
+  }, [e, anchor, placed]);
 }
 function readLayoutViewportHeight() {
   const height = Number(document.documentElement.dataset.layoutViewportHeight);
@@ -8073,7 +8131,7 @@ var Bj = 700,
     },
     exit: { opacity: 0, transition: { duration: 0.08 } },
   };
-function useIslandGeometry(e) {
+function useIslandGeometry(e, compactPeek) {
   let t = useIslandStore((e) => e.palette),
     r = useIslandStore((e) => e.expanded),
     i = useIslandStore((e) => e.dragOver),
@@ -8158,7 +8216,7 @@ function useIslandGeometry(e) {
   }, [listHeight]);
   const geometry = calculateIslandGeometry({
     palette: t, expanded: r, dragOver: !!i, dropZoneCount: a,
-    peek: !!o, dictating: fe, recording: de, updating: ue, downloads: pe,
+    peek: !!o && !compactPeek, dictating: fe, recording: de, updating: ue, downloads: pe,
     mediaLive: ce, shelfCount: le, status: !!ve,
     paletteMeasure: e, tall: !!s, externalChat: c, viewportHeight: l, homeSize: homeWithPeripherals(C, peripheralHeight, l),
     peekContent: o ? {
@@ -8181,13 +8239,18 @@ function useIslandGeometry(e) {
   (0, ReactRuntime.useEffect)(() => {
     Yt.getState().wrap !== geometry.wrap && Yt.setState({ wrap: geometry.wrap });
   }, [geometry.wrap]);
-  return geometry;
+  return o && compactPeek && !['expanded', 'palette', 'drop', 'liveDictation'].includes(geometry.mode)
+    ? { ...geometry, mode: 'peek' } : geometry;
 }
 function useRuntimeEvents() {
   (0, ReactRuntime.useEffect)(() => {
     let e = useIslandStore,
       c = () => e.getState().settings;
     let disposed = false;
+    let receivedLayout = false;
+    void peripheralInvoke('island_layout').then(layout => {
+      if (!disposed && !receivedLayout) e.setState({ placedLayout: readPlacedLayout(layout) });
+    }).catch(() => {});
     let vpnLookupTimer;
     let phoneObserved = false, shelfObserved = false, launcherObserved=false;
     peripheralInvoke('phone_state').then(payload => {
@@ -8212,6 +8275,14 @@ function useRuntimeEvents() {
       openPalette: () => e.getState().openPalette(),
       closePalette: () => e.getState().closePalette(),
     });
+    const stopSideTrackHover = e.subscribe((next, previous) => {
+      if (next.sideTrackHover && next.sideTrackHover !== previous.sideTrackHover) interactions.cancelHoverOpen();
+    });
+    const resumeHoverOpen = () => {
+      const { hovered, expanded } = e.getState();
+      if (hovered && !expanded) interactions.hover(true);
+    };
+    window.addEventListener(SIDE_TRACK_LEAVE, resumeHoverOpen);
     const mediaEvents = createMediaEventController({
       getMedia: () => e.getState().media,
       setMedia: media => e.setState({ media }),
@@ -8378,6 +8449,15 @@ function useRuntimeEvents() {
         T(`agents:ask-done`, (t) => e.getState().dropAsk(t)),
         T(`call:update`, (t) => e.setState({ activeCall: t })),
         T(`island:anchor`, (t) => e.setState({ anchorMode: t || `top` })),
+        T('island:placement', layout => {
+          receivedLayout = true;
+          e.setState({ placedLayout: readPlacedLayout(layout) });
+        }),
+        T('island:placement-drag', drag => {
+          const active = drag?.active === true;
+          e.setState({ placementDragging: active, ...(!active && { placementPressing: false }) });
+          interactions.cancelHoverOpen();
+        }),
         T(`calendar:upcoming`, (t) => {
           if (!t?.title) return;
           let at = t.startMs
@@ -8510,6 +8590,8 @@ function useRuntimeEvents() {
         clearTimeout(vpnLookupTimer),
         g(),
         mediaEvents.dispose(),
+        stopSideTrackHover(),
+        window.removeEventListener(SIDE_TRACK_LEAVE, resumeHoverOpen),
         interactions.dispose(),
         p(),
         m(),
@@ -8552,28 +8634,53 @@ function qj(e) {
   return t === `lyrics` && e.settings?.lyrics !== !0 ? `title` : t;
 }
 const Jj = hasPersistentActivity;
-function IslandHolidayEffects({ width, height, capsule, visible, mode }) {
+function IslandHolidayEffects({ width, height, capsule, capOnEdge, visible, mode, garlandDirection, flush }) {
   const settings=useIslandStore(state=>state.settings),still=useIslandStore(state=>state.asleep);
-  return jsxRuntime.jsx(HolidayEffects,{settings:settings??{},width,height,capsule,visible,readMusicLevel:readHolidayMusicLevel,still,falling:['idle','liveStatus','liveMedia','liveShelf','liveDownloads'].includes(mode)});
+  return jsxRuntime.jsx(HolidayEffects,{settings:settings??{},width,height,capsule,capOnEdge,visible,readMusicLevel:readHolidayMusicLevel,still,garlandDirection,flush,falling:['idle','liveStatus','liveMedia','liveShelf','liveDownloads','peek'].includes(mode)});
 }
 function readHolidayMusicLevel(){return useIslandStore.getState().level??0;}
+function setPlacementPressing(pressed) { useIslandStore.setState({ placementPressing: pressed }); }
 function IslandApp() {
   useRuntimeEvents();
-  const anchorMode = useIslandStore(state => state.anchorMode || 'top');
-  const garlandSetting = useIslandStore(state => state.settings?.garland);
-  const snowCapSetting = useIslandStore(state => state.settings?.snowCap);
+  const placed = useIslandStore(state => state.placedLayout);
+  const savedAnchorMode = useIslandStore(state => state.anchorMode || 'top');
+  const anchorMode = placed?.mode ?? savedAnchorMode;
+  const bottomAnchored = anchorMode === 'bottom' || anchorMode === 'taskbar';
+  const direction = openingDirection(placed, bottomAnchored);
+  const side = isSidePlacement(anchorMode);
+  const flush = placed?.flush === true;
+  const placementDragging = useIslandStore(state => state.placementDragging === true);
+  const activePeek = useIslandStore(state => state.peek);
+  const [detailId, setDetailId] = ReactRuntime.useState(null);
+  const keepCompact = !!(activePeek && (placed || side || bottomAnchored) && activePeek.id !== detailId);
+  const [sideHeight, setSideHeight] = ReactRuntime.useState(SIDE_PILL_MIN_HEIGHT);
+  const [, viewportChanged] = ReactRuntime.useReducer(count => count + 1, 0);
+  ReactRuntime.useEffect(() => {
+    if (!placed) return;
+    window.addEventListener('resize', viewportChanged);
+    return () => window.removeEventListener('resize', viewportChanged);
+  }, [!!placed]);
+  const winterSettings = useIslandStore(state => state.settings);
+  const date = useHolidayClock();
+  const systemReduced = useSystemReducedMotion();
+  const reduced = winterSettings?.reducedMotion === 'reduce' || (winterSettings?.reducedMotion !== 'full' && systemReduced);
   const mirrorEnabled = useIslandStore(state => state.settings?.allMonitors === true);
   const mirrorTrack = useIslandStore(state => state.settings?.allMonitors === true && !state.expanded ? state.media?.title : undefined);
   const mirrorArtwork = useIslandStore(state => state.settings?.allMonitors === true && !state.expanded ? state.cover : undefined);
   let e = Kj(),
     [t, n] = (0, ReactRuntime.useState)({ rows: 0, answer: !1 }),
     i = (0, ReactRuntime.useCallback)((e, t) => n({ rows: e, answer: t }), []),
-    { mode: a, w: s, h: c } = useIslandGeometry(t);
-  Mj();
+    { mode: a, w: defaultWidth, h: defaultHeight } = useIslandGeometry(t, keepCompact);
+  const compactPeek = a === 'peek' && keepCompact;
+  const panel = ['expanded', 'drop', 'palette'].includes(a) || a === 'peek' && !compactPeek;
+  const compactSide = side && !panel;
+  Mj(!!placed);
   let l = useIslandStore((e) => e.settings?.style ?? `notch`),
     d = useIslandStore((e) => e.peek),
     f = useIslandStore((e) => e.open),
-    p = l === `capsule`,
+    p = l === `capsule` || (placed ? !flush : anchorMode !== 'top'),
+    notchEdge = p ? null : bottomAnchored ? 'bottom' : anchorMode,
+    capOnEdge = side || bottomAnchored,
     m = Dn(),
     h = useIslandStore((e) => e.settings?.liquidWith === !0 && e.license.pro),
     g = Vn(m.kind, h, !0),
@@ -8599,16 +8706,46 @@ function IslandApp() {
         }),
         mode: a,
         hovered: e.hovered,
-        atEdge: e.atEdge,
+        atEdge: e.atEdge || placementDragging,
       }),
     ),
     [te, ne] = (0, ReactRuntime.useState)(!1),
     [tuckedSettled, setTuckedSettled] = (0, ReactRuntime.useState)(!1),
     [monitorMove, setMonitorMove] = (0, ReactRuntime.useState)(null),
     veNotch = useIslandStore((e) => e.settings?.notchBar === !0);
+  const mirroredAttachment = anchorMode === 'right';
+  const attachment = attachedVisualInsets(m.kind === 'attach' ? m.id : '');
+  const winter = holidayPolicy(winterSettings ?? {}, { date, visible: true, reducedMotion: reduced, capsule: p || capOnEdge });
+  const garland = winter.garland !== 'off';
+  const liquidBleed = g && (placed || bottomAnchored) ? (winter.cap || garland ? 66 : 42) : 0;
+  const paintLeft = Math.max(mirroredAttachment ? attachment.right : 0, direction === 'left' ? liquidBleed : 0);
+  const paintRight = Math.max(mirroredAttachment ? 0 : attachment.right, direction === 'right' ? liquidBleed : 0);
+  const paintTop = direction === 'up' ? liquidBleed : side && winter.cap && notchEdge ? 28 : 0;
+  const paintBottom = Math.max(attachment.bottom, direction === 'down' ? liquidBleed : 0);
+  const pads = {
+    left: flush && anchorMode === 'left' ? 0 : Math.max(anchorMode === 'left' ? 14 : 22, paintLeft),
+    right: flush && anchorMode === 'right' ? 0 : Math.max(anchorMode === 'right' ? 14 : 22, paintRight),
+    top: anchorMode === 'top' ? (flush ? 0 : D) : Math.max(19, paintTop),
+    bottom: bottomAnchored ? (flush ? 0 : Math.max(18, attachment.bottom + 2))
+      : Math.max(24, paintBottom, winter.fall ? 90 : garland && !side ? 48 : 0),
+  };
+  const contentWidth = compactSide ? SIDE_PILL_WIDTH : defaultWidth;
+  const contentHeight = compactSide ? sideHeight : defaultHeight;
+  const clearance = placed?.clearance ?? 0;
+  const detachingNotch = notchEdge === 'bottom' && clearance > 0;
+  const lane = placed?.lane ?? 0;
+  const maxWidth = Math.max(1, window.innerWidth - pads.left - pads.right - (side ? clearance : 0));
+  const maxHeight = Math.max(1, window.innerHeight - Math.max(pads.top, anchorMode === 'top' && !flush ? 14 : 0)
+    - pads.bottom - (side ? 0 : clearance));
+  const fit = placed ? fitPlacedPanel(contentWidth, contentHeight, maxWidth, maxHeight)
+    : { width: contentWidth, height: contentHeight, scale: 1 };
+  const s = fit.width, c = fit.height;
+  const restSize = ReactRuntime.useRef({ width: s, height: c });
+  if (!panel && !placementDragging) restSize.current = { width: s, height: c };
+  const dragHandlers = usePlacementDrag(!panel && !te && !useIslandStore.getState().settings?.through, setPlacementPressing);
   ((0, ReactRuntime.useEffect)(() => {
-    veNotch && anchorMode === 'top' && (a === `idle` || a === `liveMedia`) && u.notchPill(c);
-  }, [veNotch, anchorMode, a, c]),
+      veNotch && anchorMode === 'top' && !placementDragging && (a === `idle` || a === `liveMedia`) && u.notchPill(c);
+  }, [veNotch, anchorMode, a, c, placementDragging]),
     (0, ReactRuntime.useEffect)(() => {
       let timer = 0;
       const unsub = subscribeEvent(`island:monitor-move`, (payload) => {
@@ -8626,13 +8763,13 @@ function IslandApp() {
       };
     }, []),
     (0, ReactRuntime.useEffect)(() => {
-    if (ee) {
+    if (ee || placementDragging) {
       ne(!1);
       return;
     }
     let e = setTimeout(() => ne(!0), Bj);
     return () => clearTimeout(e);
-  }, [ee]),
+  }, [ee, placementDragging]),
     (0, ReactRuntime.useEffect)(() => {
       if (!te) {
         setTuckedSettled(!1);
@@ -8659,6 +8796,8 @@ function IslandApp() {
         .getState()
         .pushPeek({
           kind: `done`,
+          compactLabel: o('Сквозь', 'Through'),
+          compactDetail: se || 'Alt+Space',
           label: se
             ? o(`Клики проходят сквозь остров · вернуть: ${se}`, `Clicks go through the island · back: ${se}`)
             : o(
@@ -8669,16 +8808,73 @@ function IslandApp() {
       (ce.current = oe));
   }, [oe, se]);
   let radiusScale = Math.max(40, Math.min(100, useIslandStore((e) => e.settings?.islandRadius ?? 100))) / 100,
-    le = Math.min(c / 2, Math.round((k ? 32 : 26) * radiusScale)),
+    le = Math.min(s / 2, c / 2, Math.round((k ? 32 : 26) * radiusScale)),
     ue = (0, ReactRuntime.useRef)({ w: s, h: c, fold: LIQUID_FOLDED });
   ue.current = updateSizeHistory(ue.current, s, c);
-  let de = selectSizeTransition(a, useIslandStore.getState().settings?.mediaPill === 'lyrics', g, ue.current.fold, useIslandStore.getState().tab === 'home' && useIslandStore.getState().peripheralPanelHeight > 0),
+  const flatBottom = notchEdge === 'bottom' && !detachingNotch;
+  const leftRadius = flatBottom || notchEdge === 'left' ? 0 : le;
+  const rightRadius = flatBottom || notchEdge === 'right' ? 0 : le;
+  // Retract the notch ears on the first half of the lift, then round the detached edge.
+  const bottomRadius = ([radius, progress]) => detachingNotch ? radius * Math.max(0, 2 * progress - 1) : radius;
+  const activeTab = useIslandStore.getState().tab;
+  let de = reduced ? { duration: 0 } : placed ? panel ? PLACED_PANEL : PLACED_COMPACT
+    : selectSizeTransition(a, useIslandStore.getState().settings?.mediaPill === 'lyrics', g,
+      ue.current.fold, activeTab === 'home' && useIslandStore.getState().peripheralPanelHeight > 0),
     fe = oi(s),
-    pe = li(fe, (e) => b(e, window.devicePixelRatio));
+    heightMotion = oi(c),
+    edgeMotion = oi(panel ? 1 : 0),
+    leftRadiusMotion = oi(leftRadius),
+    rightRadiusMotion = oi(rightRadius),
+    bottomLeftRadius = li([leftRadiusMotion, edgeMotion], bottomRadius),
+    bottomRightRadius = li([rightRadiusMotion, edgeMotion], bottomRadius),
+    earScale = li(edgeMotion, progress => detachingNotch ? Math.max(0, 1 - 2 * progress) : 1),
+    sideLead = oi(c / 2),
+    sideLeadTarget = panel ? Math.min(192, maxHeight / 2) : c / 2,
+    edgeOpeningLimit = (progress, across, maximum) => {
+      if (clearance <= 0) return maximum;
+      const open = Math.max(0, Math.min(1, (progress - 0.86) / 0.14));
+      const foldedLimit = Math.min(maximum, Math.max(lane, across));
+      return foldedLimit + (maximum - foldedLimit) * open * open * (3 - 2 * open);
+    },
+    pe = li([fe, edgeMotion], ([width, progress]) => {
+      const snapped = b(width, window.devicePixelRatio);
+      return placed ? Math.min(side ? maxWidth : edgeOpeningLimit(progress, restSize.current.width, maxWidth), snapped) : snapped;
+    }),
+    panelHeight = li([heightMotion, edgeMotion], ([height, progress]) => placed
+      ? Math.min(side ? edgeOpeningLimit(progress, restSize.current.height, maxHeight) : maxHeight, height) : height),
+    liftPx = li(edgeMotion, progress => `${progress * clearance}px`),
+    sideLeadPx = li(sideLead, lead => `${lead}px`),
+    widthPx = li(pe, width => `${width}px`),
+    heightPx = li(panelHeight, height => `${height}px`);
   ((0, ReactRuntime.useLayoutEffect)(() => {
+    if (placementDragging) return;
     let e = Pi(fe, s, `width` in de ? de.width : de);
     return () => e.stop();
-  }, [s]),
+  }, [s, reduced, placementDragging]),
+    (0, ReactRuntime.useLayoutEffect)(() => {
+      if (placementDragging) return;
+      const animation = Pi(heightMotion, c, 'height' in de ? de.height : de);
+      return () => animation.stop();
+    }, [c, reduced, placementDragging]),
+    (0, ReactRuntime.useLayoutEffect)(() => {
+      if (!placed || clearance <= 0 || placementDragging) return;
+      const motion = Pi(edgeMotion, panel ? 1 : 0,
+        reduced ? { duration: 0 } : { duration: panel ? 0.26 : 0.27, ease: [0.36, 0, 0.22, 1] });
+      return () => motion.stop();
+    }, [!!placed, clearance, panel, reduced, placementDragging]),
+    (0, ReactRuntime.useLayoutEffect)(() => {
+      const left = Pi(leftRadiusMotion, leftRadius, de);
+      const right = Pi(rightRadiusMotion, rightRadius, de);
+      return () => { left.stop(); right.stop(); };
+    }, [leftRadius, rightRadius, reduced]),
+    (0, ReactRuntime.useLayoutEffect)(() => {
+      if (!placed || !side || placementDragging) return;
+      const motion = Pi(sideLead, sideLeadTarget, de);
+      return () => motion.stop();
+    }, [!!placed, side, sideLeadTarget, reduced, placementDragging]),
+    ai(heightMotion, 'change', () => {
+      g && Oe.postRender(Zn);
+    }),
     ai(pe, `change`, () => {
       g && Oe.postRender(Zn);
     }),
@@ -8704,7 +8900,8 @@ function IslandApp() {
         (e.forEach(clearTimeout), window.removeEventListener(`resize`, n), clearInterval(r), void unlistenDpi.then((fn) => fn()));
       };
     }, []),
-    (0, ReactRuntime.useEffect)(() => {
+    (0, ReactRuntime.useLayoutEffect)(() => {
+      if (placementDragging) return;
       let e = 0,
         t = "",
         lastSentAt = 0,
@@ -8717,7 +8914,7 @@ function IslandApp() {
         t = key;
         lastSentAt = performance.now();
         const sequence = ++reportSequence;
-        void u.reportRect(...args, settling).then(result => {
+        void u.reportRect(...args.slice(0, 9), settling, ...args.slice(9)).then(result => {
           if (disposed || sequence !== reportSequence) return;
           const height = result?.layoutViewportHeight;
           if (typeof height === 'number' && Number.isFinite(height) && height > 0) {
@@ -8737,8 +8934,10 @@ function IslandApp() {
         const inset = name => Math.max(0, Math.min(128, Number(attachment?.dataset[name]) || 0));
         const snow = islandEl.querySelector(":scope > [data-holiday-effects]");
         const snowBottom = Math.max(0, Math.min(128, Number(snow?.dataset.snowBottom) || 0));
+        const preview = side ? islandEl.querySelector(':scope > [data-side-track-layer] [data-preview-width]') : null;
+        const previewWidth = Number(preview?.dataset.previewWidth) || 0;
         let x = r.x, y = r.y, w = r.width, h = r.height;
-        if (preExpand && !te) {
+        if (preExpand && !te && !placed) {
           const targetW = Math.max(w, s);
           const targetH = Math.max(h, c);
           if (targetW > w) { x -= (targetW - w) / 2; w = targetW; }
@@ -8747,8 +8946,11 @@ function IslandApp() {
             h = targetH;
           }
         }
-        return [Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h), k, te, re,
-          inset('attachmentRight'), Math.max(inset('attachmentBottom'), snowBottom, spectrumBottom)];
+        const hiddenAtAnchor = te && (!placed || Number(getComputedStyle(islandEl.parentElement).opacity) < 0.06);
+        return [Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h), k, hiddenAtAnchor, re,
+          Math.max(inset('attachmentRight'), direction === 'right' ? liquidBleed : 0),
+          Math.max(inset('attachmentBottom'), snowBottom, paintBottom, direction === 'down' ? spectrumBottom : 0),
+          Math.max(inset('attachmentLeft'), direction === 'left' ? liquidBleed : 0), paintTop, previewWidth];
       };
       const n = () => {
         e = 0;
@@ -8763,7 +8965,7 @@ function IslandApp() {
             return;
           }
           // Pre-expand region immediately on first frame; throttle mid-spring hit-rect updates to avoid IPC/DWM stalls.
-          if (lastSentAt === 0 || nowMs - lastSentAt >= 55) {
+          if (lastSentAt === 0 || nowMs - lastSentAt >= (placed ? 32 : 55)) {
             sendRect(r, measureArgs(islandEl, r, lastSentAt === 0), false);
           }
         }
@@ -8776,7 +8978,8 @@ function IslandApp() {
         activeUntil = Math.max(activeUntil, performance.now() + ms);
         if (!e) e = requestAnimationFrame(n);
       };
-      wake(700);
+      if (placed) n();
+      else wake(700);
       const islandEl = document.querySelector("[data-island]");
       const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => wake(550)) : null;
       if (ro && islandEl) ro.observe(islandEl);
@@ -8787,13 +8990,20 @@ function IslandApp() {
         mo.observe(islandEl, {
           childList: true,
           attributes: true,
-          attributeFilter: ['data-attachment-right', 'data-attachment-bottom', 'data-snow-bottom'],
+          attributeFilter: ['data-attachment-right', 'data-attachment-left', 'data-attachment-bottom', 'data-snow-bottom'],
         });
       }
       const onResize = () => wake(650);
       window.addEventListener('resize', onResize);
       const onPull = () => wake(235);
       window.addEventListener('woods-pull-rect', onPull);
+      const onSideTrackRect = () => {
+        const islandEl = document.querySelector('[data-island]');
+        if (!islandEl) return;
+        const r = islandEl.getBoundingClientRect();
+        sendRect(r, measureArgs(islandEl, r, false), performance.now() >= activeUntil);
+      };
+      window.addEventListener(SIDE_TRACK_RECT, onSideTrackRect);
       const unlistenDpiRect = subscribeEvent('island:dpi-changed', () => {
         t = "";
         wake(700);
@@ -8805,9 +9015,11 @@ function IslandApp() {
         mo?.disconnect();
         window.removeEventListener('resize', onResize);
         window.removeEventListener('woods-pull-rect', onPull);
+        window.removeEventListener(SIDE_TRACK_RECT, onSideTrackRect);
         void unlistenDpiRect.then((fn) => fn());
       };
-    }, [s, c, D, k, te, re, spectrumBottom, anchorMode, garlandSetting, snowCapSetting, mirrorEnabled, mirrorTrack, mirrorArtwork]));
+    }, [s, c, D, k, te, re, spectrumBottom, placed, anchorMode, direction, side, liquidBleed, paintTop, paintBottom,
+      winter.garland, winter.cap, winter.fall, mirrorEnabled, mirrorTrack, mirrorArtwork, placementDragging]));
   let A = useIslandStore(qj),
     me = useIslandStore((e) => e.settings?.lyrics === !0 && e.settings.lyricsInPlayer !== !1),
     he = a === `liveMedia` && A === `player` && me ? y : null,
@@ -8820,11 +9032,19 @@ function IslandApp() {
             ? `liveMedia-${A}`
             : a,
     _e = (0, ReactRuntime.useMemo)(() => {
+      if (compactPeek && d) return jsxRuntime.jsx(CompactPeek, { peek: d, vertical: side, onOpen: () => {
+        if (d.kind === 'layout' || d.kind === 'caps') useIslandStore.getState().open('click');
+        else setDetailId(d.id);
+      } });
+      if (compactSide) return jsxRuntime.jsx(SidePill, {
+        mode: a, mediaPill: A, side: anchorMode, reduced,
+        width: SIDE_PILL_WIDTH, minHeight: SIDE_PILL_MIN_HEIGHT, reportHeight: setSideHeight,
+      });
       switch (a) {
         case `palette`:
           return (0, jsxRuntime.jsx)(ij, { onResize: i });
         case `expanded`:
-          return (0, jsxRuntime.jsx)(jA, {});
+          return (0, jsxRuntime.jsx)(jA, { placed: !!placed });
         case `drop`:
           return (0, jsxRuntime.jsx)(Os, {});
         case `peek`:
@@ -8853,7 +9073,7 @@ function IslandApp() {
         default:
           return null;
       }
-    }, [a, d, i, A]),
+    }, [a, d, i, A, compactSide, compactPeek, side, anchorMode, reduced, !!placed]),
     ve =
       a !== `expanded` &&
       a !== `drop` &&
@@ -8864,7 +9084,6 @@ function IslandApp() {
     ye = useIslandStore(
       (e) => e.peek?.kind === `timer` || e.peek?.kind === `reminder` || e.peek?.kind === `agentAsk`,
     ),
-    bottomAnchored = anchorMode === `bottom` || anchorMode === `taskbar`,
     batteryBarEnabled = useIslandStore((e) => e.settings?.batteryBar === !0),
     batteryBarHeight = useIslandStore((e) => e.settings?.batteryBarHeight ?? 2),
     islandBattery = useIslandStore((e) => e.battery),
@@ -8897,38 +9116,68 @@ function IslandApp() {
       ? `${baseShadow ? `${baseShadow}, ` : ``}0 0 0 1px rgba(142, 162, 255, 0.42), 0 0 18px rgba(142, 162, 255, 0.26)`
       : baseShadow,
     tuckOffset = (bottomAnchored ? 1 : -1) * (c + D + 18);
-  const pullShell = useBottomPull(bottomAnchored && g && !te && !monitorMove && (a === 'idle' || a === 'liveMedia'));
+  const pullShell = useBottomPull(
+    (bottomAnchored || placed && anchorMode !== 'top') && g && !te && !flush && !monitorMove &&
+    (a === 'idle' || a === 'liveMedia'), placed, direction,
+    placementDragging,
+  );
+  const layoutName = placed?.mode ?? (bottomAnchored ? 'bottom' : 'top');
+  const motionOrigin = { up: 'bottom', down: 'top', right: 'left', left: 'right' }[direction];
+  const tuck = placed ? openingVector(direction, -16) : { x: 0, y: tuckOffset };
+  const leave = placed ? openingVector(direction, -20) : { x: 0, y: (bottomAnchored ? 1 : -1) * (c + D + 26) };
+  const entryMotion = placed && !reduced ? openingVector(direction, -7) : null;
+  const layoutStyle = placed ? {
+    '--wi-point-x': `${placed.x * 100}%`, '--wi-point-y': `${placed.y * 100}%`,
+    '--wi-pad-left': `${pads.left}px`, '--wi-pad-top': `${pads.top}px`,
+    '--wi-pad-right': `${pads.right}px`, '--wi-pad-bottom': `${pads.bottom}px`, '--wi-rest-half': `${restSize.current.height / 2}px`,
+  } : bottomAnchored ? { paddingBottom: Math.max(D, 18) } : { "--wi-island-top-padding": D + "px" };
   return (0, jsxRuntime.jsx)(`div`, {
-    className: `flex h-full justify-center ${bottomAnchored ? `items-end` : `items-start`}`,
-    "data-island-layout": bottomAnchored ? "bottom" : "top",
-    style: bottomAnchored ? { paddingBottom: Math.max(D, 18) } : { "--wi-island-top-padding": D + "px" },
+    className: placed ? 'wi-placed-layout' : `flex h-full justify-center ${bottomAnchored ? `items-end` : `items-start`}`,
+    "data-island-layout": layoutName,
+    'data-opens': direction,
+    'data-flush': flush || undefined,
+    'data-taskbar-lane': lane > 0 || undefined,
+    style: layoutStyle,
     children: (0, jsxRuntime.jsx)(Et.div, {
       ref: pullShell,
       "data-island-shell": !0,
       "data-alert-glow": ye || void 0,
       "data-agent-aura": agentAuraOn || void 0,
+      style: placed ? {
+        '--wi-pill-w': widthPx, '--wi-pill-h': heightPx, '--wi-edge-lift': liftPx,
+        '--wi-side-lead': sideLeadPx, transformOrigin: motionOrigin,
+      } : void 0,
       initial: !1,
       animate:
         monitorMove?.phase === `leave`
-          ? { y: (bottomAnchored ? 1 : -1) * (c + D + 26), x: monitorMove.dir * 24, scale: 0.9, opacity: 0 }
-          : { y: te ? tuckOffset : 0, x: 0, scale: 1, opacity: ae },
+          ? { y: leave.y, x: leave.x + monitorMove.dir * 24, scale: 0.9, opacity: 0 }
+          : { y: te ? tuck.y : 0, x: te ? tuck.x : 0, scale: 1, opacity: placed && te ? 0 : ae },
       transition:
-        monitorMove?.phase === `leave`
+        reduced ? { duration: 0 } : monitorMove?.phase === `leave`
           ? { duration: 0.14, ease: [0.4, 0, 1, 1] }
           : monitorMove?.phase === `arrive`
             ? { type: `spring`, stiffness: 390, damping: 26, mass: 0.75 }
             : { y: te ? Hj : Vj, x: { duration: 0.2 }, scale: { duration: 0.2 }, opacity: { duration: 0.22 } },
       children: (0, jsxRuntime.jsxs)(Et.div, {
         "data-island": !0,
+        "data-placement-grab": placementDragging || void 0,
+        'data-notch-edge': notchEdge || undefined,
+        'data-compact-preview': compactPeek || undefined,
+        ...dragHandlers,
+        onPointerMoveCapture: k && clearance > 0 ? event => {
+          if (!event.movementX && !event.movementY) return;
+          const state = useIslandStore.getState();
+          if (!state.enteredSinceOpen && clickLiftsPanel(state.openedBy, state.placedLayout)) {
+            useIslandStore.setState({ enteredSinceOpen: true });
+          }
+        } : undefined,
         className: `relative text-ink ${g ? `` : `bg-island`}`,
         initial: !1,
-        style: { width: pe },
+        style: { width: pe, height: panelHeight, borderBottomLeftRadius: bottomLeftRadius,
+          borderBottomRightRadius: bottomRightRadius, '--wi-notch-ears': earScale },
         animate: {
-          height: c,
-          borderBottomLeftRadius: bottomAnchored && !p ? 0 : le,
-          borderBottomRightRadius: bottomAnchored && !p ? 0 : le,
-          borderTopLeftRadius: bottomAnchored || p ? le : 0,
-          borderTopRightRadius: bottomAnchored || p ? le : 0,
+          borderTopLeftRadius: notchEdge === 'top' || notchEdge === 'left' ? 0 : le,
+          borderTopRightRadius: notchEdge === 'top' || notchEdge === 'right' ? 0 : le,
           boxShadow: auraShadow,
         },
         transition: de,
@@ -8947,26 +9196,33 @@ function IslandApp() {
             (0, jsxRuntime.jsx)(ar, {
               mood: E,
               accent: y,
-              ears: !p && !bottomAnchored,
-              round: p || bottomAnchored,
+              ears: !!notchEdge,
+              round: p,
+              direction: placed || bottomAnchored ? direction : undefined,
+              radius: placed || bottomAnchored ? le : undefined,
               rain: T && a === `idle` && !te,
               tint: he,
+              dragging: placementDragging,
             }),
           batteryBarEnabled &&
             (0, jsxRuntime.jsx)(BatteryEdgeBar, {
               enabled: !0,
               height: batteryBarHeight,
               battery: islandBattery,
+              edge: side ? anchorMode : bottomAnchored ? 'bottom' : 'top',
             }),
-          jsxRuntime.jsx(IslandHolidayEffects, { width: s, height: c, capsule: p, visible: !tuckedSettled, mode: a }),
+          jsxRuntime.jsx(IslandHolidayEffects, { width: s, height: c, capsule: p, capOnEdge, visible: !tuckedSettled, mode: a,
+            garlandDirection: placed || bottomAnchored ? direction : undefined, flush }),
           m.kind === `attach` &&
             (0, jsxRuntime.jsx)(tr, {
               id: m.id,
               mood: E,
               look: x,
+              mirrored: mirroredAttachment,
+              portrait: compactSide,
               face: O(a) && (a !== `liveMedia` || A === `normal`),
             }),
-          !p && !bottomAnchored &&
+          notchEdge &&
             !g &&
             (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
               children: [
@@ -8980,7 +9236,8 @@ function IslandApp() {
             style: { borderRadius: `inherit` },
             children: (0, jsxRuntime.jsx)(`div`, {
               "data-liquid-squash": !0,
-              className: `absolute inset-0 ${bottomAnchored ? 'origin-bottom' : 'origin-top'}`,
+              className: 'absolute inset-0',
+              style: { transformOrigin: motionOrigin },
               children: (0, jsxRuntime.jsx)(Wt, {
                 initial: !1,
                 children:
@@ -8988,19 +9245,27 @@ function IslandApp() {
                   (0, jsxRuntime.jsx)(
                     Et.div,
                     {
-                      className: `absolute left-1/2`,
-                      style: { width: s, height: c, x: `-50%`, ...(bottomAnchored ? { bottom: 0 } : { top: 0 }), willChange: `transform, opacity` },
-                      variants: Uj,
+                      className: `absolute ${side ? '' : 'left-1/2'}`,
+                      style: { width: s, height: c, ...(side ? {
+                        [anchorMode]: 0, top: '50%', translate: '0 -50%',
+                      } : { translate: '-50% 0', [direction === 'up' ? 'bottom' : 'top']: 0 }), willChange: `transform, opacity` },
+                      variants: entryMotion ? { ...Uj, initial: { ...Uj.initial, ...entryMotion },
+                        animate: { ...Uj.animate, x: 0, y: 0 }, exit: { ...Uj.exit, ...entryMotion } } : Uj,
                       initial: `initial`,
                       animate: `animate`,
                       exit: `exit`,
-                      children: _e,
+                      children: fit.scale < 1 ? jsxRuntime.jsx('div', {
+                        style: { width: contentWidth, height: contentHeight, scale: fit.scale, transformOrigin: 'top left' },
+                        children: _e,
+                      }) : _e,
                     },
                     ge,
                   ),
               }),
             }),
           }),
+          side && jsxRuntime.jsx('div', { 'data-side-track-layer': true, className: 'contents' }),
+          placementDragging && jsxRuntime.jsx('span', { className: 'wi-placement-grip', 'aria-hidden': true }),
         ],
       }),
     }),

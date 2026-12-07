@@ -93,8 +93,8 @@ fn options(settings: &Value, date: NaiveDate) -> Options {
         },
     }
 }
-fn monitor(_app: &AppHandle, settings: &Value) -> Result<Geometry, String> {
-    let name = settings["monitor"].as_str().unwrap_or_default();
+fn monitor(settings: &Value, active: Option<&str>) -> Result<Geometry, String> {
+    let name = active.unwrap_or_else(|| settings["monitor"].as_str().unwrap_or_default());
     surface_monitor::selected(name)
 }
 fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -179,7 +179,8 @@ fn apply(service: &Service) {
     let options = options(&settings, Local::now().date_naive());
     let tucked = service.owner.is_tucked.load(Ordering::SeqCst);
     let explicitly_hidden = service.owner.is_hidden.load(Ordering::SeqCst);
-    let geometry = monitor(&service.app, &settings);
+    let active_monitor = service.owner.active_monitor.lock().unwrap().clone();
+    let geometry = monitor(&settings, active_monitor.as_deref());
     let mut reason = if !options.selected {
         "date"
     } else if !options.screen {

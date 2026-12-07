@@ -14,6 +14,10 @@ export interface InteractionState {
   webAiActive: boolean;
   asking: boolean;
   phoneWaiting?: boolean;
+  placementPressing?: boolean;
+  placementDragging?: boolean;
+  sideTrackHover?: string | null;
+  placedLayout?: { clearance: number } | null;
   openedBy: string | null;
   enteredSinceOpen: boolean;
   tab: string;
@@ -29,6 +33,10 @@ export interface InteractionState {
     mediaPill?: string;
     moduleMedia?: boolean;
   } | null;
+}
+
+export function clickLiftsPanel(source: string | null, placement?: { clearance: number } | null) {
+  return source === 'click' && (placement?.clearance ?? 0) > 0;
 }
 
 export function hasPersistentActivity(state: Pick<InteractionState,
@@ -56,10 +64,11 @@ export function createIslandInteractions(ports: InteractionPorts) {
   const stopOpen = () => { cancelOpen?.(); cancelOpen = null; };
   const stopClose = () => { cancelClose?.(); cancelClose = null; };
   const canOpen = (s: InteractionState) => s.hovered && !s.palette && !s.expanded &&
-    !s.peek && !s.dragOver && !hasPersistentActivity(s) && s.settings?.openOnHover === true;
+    !s.peek && !s.dragOver && !s.placementPressing && !s.placementDragging && !s.sideTrackHover &&
+    !hasPersistentActivity(s) && s.settings?.openOnHover === true;
   const canClose = (s: InteractionState) => s.expanded && !s.palette && !s.hovered &&
     !s.pinned && !s.holdOpen && !s.draggingOut && !s.webAiActive && !s.phoneWaiting &&
-    (s.openedBy !== 'hotkey' || s.enteredSinceOpen);
+    (s.enteredSinceOpen || s.openedBy !== 'hotkey' && !clickLiftsPanel(s.openedBy, s.placedLayout));
   const closeLater = () => {
     stopClose();
     cancelClose = schedule(() => {

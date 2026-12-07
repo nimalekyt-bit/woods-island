@@ -6,6 +6,29 @@ const { loadTypeScript } = require('./load-runtime-typescript.cjs');
 const sizing = loadTypeScript('runtime/island/sizing.ts');
 const geometry = loadTypeScript('runtime/island/geometry.ts');
 const transitions = loadTypeScript('runtime/island/transitions.ts');
+const placement = loadTypeScript('runtime/island/placement.ts');
+const liquid = loadTypeScript('runtime/characters/liquid-geometry.ts');
+
+test('Placement snaps to the closest edge and keeps narrow work areas usable', () => {
+  assert.deepEqual(placement.snapPreview(0.01, 0.61, 320, 180), {mode:'left',x:0,y:.61});
+  assert.deepEqual(placement.snapPreview(.72,.96,320,180), {mode:'bottom',x:.72,y:1});
+  assert.deepEqual(placement.snapPreview(.8,.25,320,180), {mode:'floating',x:.8,y:.25});
+  const panel = placement.fitPlacedPanel(680,336,374,300);
+  assert(Math.abs(panel.width - 374) < .001);
+  assert.equal(panel.scale,.55);
+  assert(panel.height < 300);
+  assert.equal(placement.openingDirection({mode:'right', x:1,y:.5,up:false},false),'left');
+  assert.equal(placement.openingDirection({mode:'floating',x:.6,y:.72,up:true},false),'up');
+});
+
+test('The liquid cursor transform is the inverse of every painted edge transform', () => {
+  for (const direction of ['up','down','left','right']) {
+    const axis = liquid.liquidAxis(direction,84,160);
+    const [x,y] = axis.point(22,34);
+    assert.deepEqual(axis.cursor(x,y),[22,34]);
+    assert.deepEqual(axis.cursor(...axis.point(13,91)),[13,91]);
+  }
+});
 
 function fixture(extra = {}) {
   return {

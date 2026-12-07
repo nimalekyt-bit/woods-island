@@ -1,5 +1,6 @@
 import { contourY, type LiquidContour } from "../characters/liquid-contour";
-import { garlandPoints, garlandBrightness } from "./garland";
+import { garlandPoints, garlandBrightness, garlandPerimeter } from "./garland";
+import type { OpeningDirection } from '../island/placement';
 
 const colors = ["#ff5a5a", "#ffd25a", "#5ae08a", "#5ab8ff", "#ff7ad8"];
 const LEVELS = 12;
@@ -83,6 +84,82 @@ function sprites(scale: number, onSnow = false): SpriteAtlas {
 export function warmGarlandSprites(scale = Math.min(2, window.devicePixelRatio || 1)) {
   sprites(scale);
 }
+type GarlandMotion = { mode: string; time: number; music: number; still: boolean; beat: number };
+function paintLamp(
+  context: CanvasRenderingContext2D, atlas: SpriteAtlas, x: number, y: number, size: number, phase: number, motion: GarlandMotion,
+) {
+  const { mode, time, music, still, beat } = motion;
+  const brightness = still ? 0.6 : garlandBrightness(mode, phase, time / 1000, music, beat);
+  const color = (((phase + (mode === "music" ? beat : 0)) % colors.length) + colors.length) % colors.length;
+  const level = Math.max(0, Math.min(LEVELS - 1, Math.round(brightness * (LEVELS - 1))));
+  const cell = atlas.cell;
+  context.drawImage(atlas.canvas, level * cell, color * cell, cell, cell, x - size / 2, y - size / 2, size, size);
+}
+
+export function paintPerimeterGarland(
+  context: CanvasRenderingContext2D, span: number, depth: number, profile: LiquidContour | undefined,
+  corner: number, direction: OpeningDirection, snow: boolean, scale: number, motion: GarlandMotion,
+  connection: { open: boolean; inset: number; backCorner?: number } = { open: false, inset: 0 },
+) {
+  const perimeter = garlandPerimeter(span, depth, corner, profile, connection.open, connection.backCorner);
+  const { length } = perimeter;
+  const point = (distance: number) => {
+    const p = perimeter.point(distance);
+    return p.y < connection.inset ? { ...p, y: connection.inset } : p;
+  };
+  if (!(length > 4)) return;
+  const spacing = profile ? Math.max(.65, Math.min(2, span / profile.points.length)) : 2;
+  const steps = Math.ceil(length / spacing);
+  const shoulder = Math.min(corner, depth / 2, span / 2) + 2;
+  const buried = ({ x, y, wave }: ReturnType<typeof point>) => {
+    if (!snow) return false;
+    if (direction === 'up') return wave || y >= depth - shoulder;
+    if (direction === 'down') return y <= Math.min(13, shoulder);
+    return (direction === 'right' ? span - x : x) <= Math.min(14, shoulder * .65);
+  };
+  const seamOpacity = connection.backCorner === undefined ? 1 : Math.min(1, connection.backCorner / Math.max(1, corner));
+  const seamDepth = Math.min(depth, 16);
+  context.globalAlpha = 1;
+  context.strokeStyle = 'rgba(38, 82, 48, .9)';
+  if (seamOpacity < 1) {
+    const wire = context.createLinearGradient(0, 0, 0, seamDepth);
+    wire.addColorStop(0, `rgba(38, 82, 48, ${.9 * seamOpacity})`);
+    wire.addColorStop(1, context.strokeStyle);
+    context.strokeStyle = wire;
+  }
+  context.lineWidth = 1;
+  context.lineCap = 'round';
+  context.beginPath();
+  let drawing = !buried(point(0)), continuous = drawing && !connection.open;
+  if (drawing) {
+    const { x, y } = point(0);
+    context.moveTo(x, y);
+  }
+  for (let i = 0; i <= steps; i++) {
+    const p = point(length * i / steps);
+    if (buried(p)) {
+      continuous = false;
+      drawing = false;
+    } else if (drawing) {
+      context.lineTo(p.x, p.y);
+    } else {
+      context.moveTo(p.x, p.y);
+      drawing = true;
+    }
+  }
+  if (continuous) context.closePath();
+  context.stroke();
+  const atlas = sprites(scale);
+  const snowyAtlas = snow ? sprites(scale, true) : atlas;
+  const lamps = Math.max(4, Math.round(length / 15));
+  for (let i = 0; i < lamps; i++) {
+    const p = point(length * (i + .5) / lamps);
+    if (seamOpacity < 1) context.globalAlpha = seamOpacity + (1 - seamOpacity) * Math.min(1, Math.max(0, p.y / seamDepth));
+    paintLamp(context, buried(p) ? snowyAtlas : atlas, p.x, p.y, direction === 'up' ? 19 : 16, i, motion);
+  }
+  context.globalAlpha = 1;
+}
+
 export function paintGarland(
   context: CanvasRenderingContext2D,
   width: number,
@@ -151,25 +228,12 @@ export function paintGarland(
     context.quadraticCurveTo((last.x+first.x)/2,(y(last)+y(first))/2+1.6,first.x,y(first));
   }
   context.stroke();
+  const motion = { mode, time, music, still, beat };
   points.forEach((point) => {
-    const brightness = still ? 0.6 : garlandBrightness(mode,point.phase,time/1000,music,beat);
-    const color =
-      (((point.phase + (mode === "music" ? beat : 0)) % colors.length) + colors.length) % colors.length;
-    const level = Math.max(0, Math.min(LEVELS - 1, Math.round(brightness * (LEVELS - 1))));
     const onSnow = buried(point);
     const frame = onSnow ? snowAtlas! : atlas;
     const x = onSnow ? Math.max(-.7, Math.min(width + .7, point.x)) : point.x;
-    context.drawImage(
-      frame.canvas,
-      level * frame.cell,
-      color * frame.cell,
-      frame.cell,
-      frame.cell,
-      x - 11,
-      y(point) - 11,
-      22,
-      22,
-    );
+    paintLamp(context, frame, x, y(point), 22, point.phase, motion);
   });
   context.globalAlpha = 1;
 }

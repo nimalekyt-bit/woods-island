@@ -379,20 +379,25 @@ jobs:
           }
           $previousRoot=Join-Path $env:RUNNER_TEMP ('woods-previous-release-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $previousRoot | Out-Null
-          $previousVersion='1.4.3'
+          $previousVersion='1.4.5'
           $setupName="Woods-Island-$previousVersion-windows-x64-Setup.exe"
           $portableName="Woods-Island-$previousVersion-windows-x64-portable.zip"
           gh release download "v$previousVersion" --repo $env:GITHUB_REPOSITORY --pattern $setupName --pattern $portableName --dir $previousRoot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $previousSetup=Join-Path $previousRoot $setupName
           $previousPortable=Join-Path $previousRoot $portableName
-          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '691bb0e8af18c0d47c27feff6141589b30b144492cee176c808e30cc73a817fc') { throw "Previous Setup differs from the accepted public $previousVersion bytes" }
-          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '91702f64f939c49e67a77e55ee7eccf6cb5fd9a2ad139d82b184e12eaaf2ba5c') { throw "Previous portable differs from the accepted public $previousVersion bytes" }
+          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '5e3c94fb04f4b7f5b0bfaf78fcfd67aaacbdea6dfed2155d87224c50e192c23e') { throw "Previous Setup differs from the accepted public $previousVersion bytes" }
+          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '404991a0da8f36cba1835c0223adf4616f74081022bc3429f2305ca49527ad05') { throw "Previous portable differs from the accepted public $previousVersion bytes" }
           $portableRoot=Join-Path $previousRoot 'portable'
           Expand-Archive -LiteralPath $previousPortable -DestinationPath $portableRoot
           $previousExe=@(Get-ChildItem -LiteralPath $portableRoot -Recurse -File -Filter 'woods-island.exe')
           if ($previousExe.Count -ne 1) { throw 'Previous portable executable is ambiguous' }
-          if ((Get-FileHash -LiteralPath $previousExe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4484d1dd9497db697b33660ad694581769ea2c36161afe22cd7da1cfed0dc126') { throw "Previous portable EXE differs from the accepted public $previousVersion build" }
+          $previousManifest=Get-Content -LiteralPath (Join-Path $previousExe[0].DirectoryName 'manifest.json') -Raw | ConvertFrom-Json
+          $previousApp=@($previousManifest.files | Where-Object name -eq 'woods-island.exe')
+          if ($previousManifest.version -ne $previousVersion -or $previousApp.Count -ne 1 -or
+              (Get-FileHash -LiteralPath $previousExe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $previousApp[0].sha256) {
+            throw "Previous portable EXE differs from the accepted public $previousVersion build"
+          }
           "WOODS_PREVIOUS_SETUP=$previousSetup" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "WOODS_PREVIOUS_EXE=$($previousExe[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "WOODS_PREVIOUS_VERSION=$previousVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

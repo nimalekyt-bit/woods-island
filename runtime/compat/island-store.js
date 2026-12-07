@@ -2,6 +2,7 @@ import { webChatService } from '../web-ai/providers';
 import { freeLicense } from '../free';
 import { creatures } from '../characters/drawings/creatures';
 import { focusInputAfterActivation } from '../island/input-focus';
+import { clickLiftsPanel } from '../island/interactions';
 import { peripheralEventEnabled, samePeripheralNotice } from '../peripherals/model';
 import { appendRecentEvent, summarizePeekEvent } from '../events/recent-events';
 import { things } from '../characters/drawings/things';
@@ -347,7 +348,7 @@ var useIslandStore = ce((e, t) => ({
         e((e) => ({
           expanded: !0,
           openedBy: trigger,
-          enteredSinceOpen: e.hovered,
+          enteredSinceOpen: e.hovered && (e.expanded || !clickLiftsPanel(trigger, e.placedLayout)),
           tab: n ?? e.tab,
           peek: null,
           queue: [],

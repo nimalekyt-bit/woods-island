@@ -1,3 +1,6 @@
+import { contourY, type LiquidContour } from './liquid-contour';
+import { liquidBottomAt } from './liquid-geometry';
+
 export interface AttachedVisualInsets { right: number; bottom: number }
 export interface AttachedCharacterLayout {
   width: number;
@@ -28,4 +31,17 @@ export function attachedCharacterLayout(id: string, pillWidth: number, pillHeigh
     viewBox: [-pillWidth / 2, 0, width, height],
     translate: [id === 'tail' ? pillWidth / 2 - 60 : 0, pillHeight - 30],
   };
+}
+/** The two hip roots share the belly's current outline and then follow their own gait. */
+export function attachedLegOffsets(width: number, height: number, scale: number, facing: number,
+  radii: readonly [number, number], contour?: LiquidContour): [number, number] {
+  const at = (root: number) => {
+    const x = root * scale * facing;
+    const corner = Math.min(width / 2, height / 2, radii[x < 0 ? 0 : 1]);
+    const bottom = contour && (contour.direction ?? 'down') === 'down'
+      ? contourY(contour, width / 2 + x, width, height)
+      : liquidBottomAt(x, width, height, corner);
+    return (bottom - height) / scale;
+  };
+  return [at(-18), at(18)];
 }

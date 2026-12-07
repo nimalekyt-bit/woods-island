@@ -1,6 +1,22 @@
+import type { OpeningDirection } from '../island/placement';
+
 export const LIQUID_POINTS = 90;
 export const gaussian = (value: number) => Math.exp(-value * value);
 export type LiquidPoint = readonly [x: number, y: number];
+
+/** Map the liquid's (along edge, into screen) coordinates to an upright pill. */
+export function liquidAxis(direction: OpeningDirection, width: number, height: number) {
+  switch (direction) {
+    case 'right': return { matrix: [0, -1, 1, 0, 0, height] as const, point: (u: number, v: number) => [v, height - u] as const,
+      cursor: (x: number, y: number) => [height - y, x] as const };
+    case 'left': return { matrix: [0, 1, -1, 0, width, 0] as const, point: (u: number, v: number) => [width - v, u] as const,
+      cursor: (x: number, y: number) => [y, width - x] as const };
+    case 'up': return { matrix: [1, 0, 0, -1, 0, height] as const, point: (u: number, v: number) => [u, height - v] as const,
+      cursor: (x: number, y: number) => [x, height - y] as const };
+    default: return { matrix: [1, 0, 0, 1, 0, 0] as const, point: (u: number, v: number) => [u, v] as const,
+      cursor: (x: number, y: number) => [x, y] as const };
+  }
+}
 
 export interface EnvelopeState {
   top: number; low: number; level: number; avg: number; last: number;
@@ -43,14 +59,13 @@ export function smoothLiquidPath(points: readonly LiquidPoint[]): string {
   return path + ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
 }
 
-export function liquidBottomAt(x: number, width: number, height: number): number {
-  const radius = Math.min(height / 2, height > 60 ? 32 : 26);
+export function liquidBottomAt(x: number, width: number, height: number, corner = height > 60 ? 32 : 26): number {
+  const radius = Math.min(width / 2, height / 2, corner);
   const straight = width / 2 - radius, distance = Math.abs(x);
   if (distance <= straight) return height;
   const curve = Math.min(radius, distance - straight);
   return height - radius + Math.sqrt(Math.max(0, radius * radius - curve * curve));
 }
-
 /** Existing eight substeps keep the 90-point wave stable during size changes. */
 export function advanceLiquidWave(displacement: Float32Array, velocity: Float32Array,
   target: Float32Array, height: number, dt: number, stiffness: number, attraction: number, damping: number) {

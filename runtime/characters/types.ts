@@ -9,6 +9,8 @@ export interface CharacterPose {
   poke: number;
   h: number;
   face: boolean;
+  faceOffsetY?: number;
+  legOffsetsY?: readonly [number, number];
 }
 export interface DrawingFrame {
   draw(pose: CharacterPose, timeMs: number, elapsedMs: number, dtSeconds: number): void;

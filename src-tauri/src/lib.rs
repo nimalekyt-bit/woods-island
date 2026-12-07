@@ -50,6 +50,9 @@ pub mod mirror;
 pub mod dock;
 mod launcher_icons;
 mod geometry;
+mod placement;
+mod placement_guides;
+mod taskbar_placement;
 mod cursor_loop;
 mod launcher;
 mod tray;
@@ -199,6 +202,9 @@ fn default_settings() -> Value {
     "monitorFollowCursor": false,
     "fullscreenMoveToOtherMonitor": false,
     "positionMode": "top",
+    "positionX": -1,
+    "positionY": -1,
+    "positionFlush": false,
     "allMonitors": false,
     "batteryBar": false,
     "batteryBarHeight": 2,
@@ -446,12 +452,22 @@ fn report_island_rect(
     attachment_right: Option<f64>,
     attachment_bottom: Option<f64>,
     settling: Option<bool>,
+    attachment_left: Option<f64>,
+    attachment_top: Option<f64>,
+    side_preview: Option<f64>,
     app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Value {
-    if ![x,y,w,h].iter().all(|v|v.is_finite()) || w<0.0 || h<0.0 { return Value::Null; }
-    let right = win::safe_visual_inset(attachment_right);
-    let bottom = win::safe_visual_inset(attachment_bottom);
+    if placement::dragging() || ![x,y,w,h].iter().all(|v|v.is_finite()) || w<0.0 || h<0.0 { return Value::Null; }
+    let right = win::safe_visual_inset(attachment_right, 128.0);
+    let bottom = win::safe_visual_inset(attachment_bottom, 128.0);
+    let insets = win::PaintInsets {
+        left: win::safe_visual_inset(attachment_left, 128.0),
+        top: win::safe_visual_inset(attachment_top, 128.0),
+        right,
+        bottom,
+        side_preview: win::safe_visual_inset(side_preview, 320.0),
+    };
     let hwnd_value = *state.main_hwnd.lock().unwrap();
     let canvas = hwnd_value.filter(|value| *value != 0).map(|value| {
         win::WindowManager::ensure_attachment_canvas(windows::Win32::Foundation::HWND(value as _), right, bottom, settling.unwrap_or(true))
@@ -463,7 +479,9 @@ fn report_island_rect(
     rect.h = h.ceil() as i32;
     rect.expanded = expanded;
     let bottom_anchor = matches!(win::WindowManager::resolved_anchor(), "bottom" | "taskbar");
-    let actually_tucked = tucked && if bottom_anchor {
+    let actually_tucked = tucked && if win::WindowManager::placed_canvas().is_some() {
+        true
+    } else if bottom_anchor {
         canvas.as_ref().is_some_and(|canvas| rect.y as f64 >= canvas.layout_height)
     } else {
         rect.y + rect.h <= 0
@@ -478,7 +496,7 @@ fn report_island_rect(
         }
     }
     win::WindowManager::set_click_through(through && state.click_through.load(Ordering::Relaxed));
-    mirror::set_active_visible(!actually_tucked && !state.is_hidden.load(Ordering::Relaxed), expanded);
+    mirror::set_active_visible(!actually_tucked && !placement::dragging() && !state.is_hidden.load(Ordering::Relaxed), expanded);
 
     if let Some(hwnd_val) = hwnd_value {
         if hwnd_val != 0 {
@@ -492,11 +510,11 @@ fn report_island_rect(
             win::WindowManager::update_island_region_ex(
                 hwnd,
                 if actually_tucked {None}else{Some((x1, y1, x2, y2))},
-                right,
-                bottom,
+                insets,
                 settling.unwrap_or(true),
             );
-            if settling.unwrap_or(true) && !expanded && !tucked && rect.h <= 64 {
+            if settling.unwrap_or(true) && !expanded && !tucked && insets.side_preview == 0.0
+                && (rect.h <= 64 || matches!(win::WindowManager::resolved_anchor(), "left" | "right")) {
                 mirror::request_compact_frame(&app, hwnd);
             }
         }
@@ -610,9 +628,10 @@ fn settings_set(settings:Option<Value>,app:AppHandle,state:tauri::State<'_, Arc<
  if patch.as_object().unwrap().keys().any(|key|key.starts_with("vpnCustom")||key=="showVpn") {network::configure_vpn(&updated);}
  if patch["captureVisible"].is_boolean() {if let Some(window)=app.get_window("main"){if let Err(e)=window.set_content_protected(!updated["captureVisible"].as_bool().unwrap_or(false)){warnings.push(e.to_string());}}}
  if patch["allMonitors"].as_bool() == Some(false) { *state.active_monitor.lock().unwrap() = None; mirror::sync(mirror::MirrorState::default()); }
- if patch.as_object().unwrap().keys().any(|k|["scale","monitor","offsetX","underTaskbar","notchBar","style","positionMode","allMonitors","captureVisible","launcherDock","launcherDockSide","hideInFullscreen"].contains(&k.as_str())) {if let Err(e)=apply_island_geometry(&app,&state){warnings.push(e);}}
+ if patch["monitor"].is_string() && before["monitor"] != updated["monitor"] { *state.active_monitor.lock().unwrap() = None; }
+ if patch.as_object().unwrap().keys().any(|k|["scale","monitor","offsetX","underTaskbar","notchBar","style","positionMode","positionX","positionY","positionFlush","allMonitors","captureVisible","launcherDock","launcherDockSide","hideInFullscreen"].contains(&k.as_str())) {if let Err(e)=apply_island_geometry(&app,&state){warnings.push(e);}}
  if patch.as_object().unwrap().keys().any(|key|key.starts_with("snow")||["garland","reducedMotion","monitor"].contains(&key.as_str())){snow_surface::refresh();}
- if patch.as_object().unwrap().keys().any(|key|["notchBar","notchLook","monitor","scale","style","underTaskbar","offsetX","positionMode"].contains(&key.as_str())){appbar::refresh();}
+ if patch.as_object().unwrap().keys().any(|key|["notchBar","notchLook","monitor","scale","style","underTaskbar","offsetX","positionMode","positionFlush"].contains(&key.as_str())){appbar::refresh();}
  if let Some(on)=patch["autostart"].as_bool(){if std::env::var_os("WOODS_ISLAND_DATA_DIR").is_none(){if let Err(e)=system::autostart(on){warnings.push(e);}}}
  if let Some(hide_tray)=patch["hideTrayIcon"].as_bool(){if let Some(tray)=app.tray_by_id("woods-tray"){let _=tray.set_visible(!hide_tray);}}
  if patch.as_object().unwrap().keys().any(|k|k.starts_with("hotkey")||k=="showVpn"){warnings.extend(register_hotkeys(&app,&updated));}
@@ -631,7 +650,18 @@ fn settings_target(state: tauri::State<'_, Arc<AppState>>) -> Option<String> {
 }
 
 #[tauri::command]
-fn monitors_list(app:AppHandle)->Vec<Value>{let primary=app.primary_monitor().ok().flatten();app.available_monitors().unwrap_or_default().into_iter().map(|m|{let is_primary=primary.as_ref().map(|p|p.position()==m.position()&&p.name()==m.name()).unwrap_or(false);json!({"name":m.name().cloned().unwrap_or_default(),"left":m.position().x,"top":m.position().y,"width":m.size().width,"height":m.size().height,"primary":is_primary,"scale":m.scale_factor()})}).collect()}
+fn monitors_list(app: AppHandle) -> Vec<Value> {
+    taskbar_placement::request(&app);
+    let primary = app.primary_monitor().ok().flatten();
+    let zoom = win::WindowManager::zoom();
+    app.available_monitors().unwrap_or_default().into_iter().map(|m| {
+        let is_primary = primary.as_ref().is_some_and(|p| p.position() == m.position() && p.name() == m.name());
+        let screen = placement::Screen::new(&m);
+        json!({"name":m.name().cloned().unwrap_or_default(),"left":m.position().x,"top":m.position().y,
+            "width":m.size().width,"height":m.size().height,"primary":is_primary,"scale":m.scale_factor(),
+            "taskbar":taskbar_placement::presets(screen.bounds, screen.work, screen.dpi * zoom)})
+    }).collect()
+}
 
 #[tauri::command]
 fn controls_get(state:tauri::State<'_, Arc<AppState>>)->Value{state.controls.lock().unwrap().clone()}
@@ -1010,7 +1040,27 @@ async fn web_ai_permissions_reset(service: Option<String>, app: AppHandle) -> Re
 fn hover(state:Option<bool>,app:AppHandle)->bool{let _=app.emit("hover",state.unwrap_or(false));true}
 
 #[tauri::command]
-fn island_tall(on:Option<bool>,app:AppHandle,state:tauri::State<'_, Arc<AppState>>)->Result<bool,String>{state.is_tall.store(on.unwrap_or(false),Ordering::Relaxed);apply_island_geometry(&app,&state).map(|_|true)}
+fn island_tall(on: Option<bool>, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
+    if win::WindowManager::placed_canvas().is_some() { return Ok(true); }
+    let tall = on.unwrap_or(false);
+    if state.is_tall.swap(tall, Ordering::Relaxed) == tall { return Ok(true); }
+    apply_island_geometry(&app, &state).map(|_| true)
+}
+
+#[tauri::command]
+fn island_layout() -> Value {
+    win::WindowManager::placed_canvas().map_or(Value::Null, |canvas| canvas.layout())
+}
+
+#[tauri::command]
+fn island_placement_drag(grab_x: f64, grab_y: f64, webview: tauri::Webview, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> bool {
+    webview.label() == "main" && placement::start_drag(&app, &state, grab_x, grab_y)
+}
+
+#[tauri::command]
+fn island_placement_flush(webview: tauri::Webview, app: AppHandle, state: tauri::State<'_, Arc<AppState>>) -> bool {
+    webview.label() == "main" && placement::toggle_flush(&app, &state)
+}
 
 #[tauri::command]
 fn set_island_hidden(hidden:Option<bool>,app:AppHandle,state:tauri::State<'_,Arc<AppState>>)->Result<bool,String>{let window=app.get_window("main").ok_or("Main window unavailable")?;let hidden=hidden.unwrap_or(false);if hidden{window.hide()}else{window.show()}.map_err(|e|e.to_string())?;state.is_hidden.store(hidden,Ordering::Relaxed);snow_surface::refresh();appbar::refresh();Ok(true)}
@@ -1668,6 +1718,9 @@ pub fn run() {
             web_ai_permissions_reset,
             hover,
             island_tall,
+            island_layout,
+            island_placement_drag,
+            island_placement_flush,
             set_island_hidden,
             fullscreen,
             fullscreen_hide_toggle,

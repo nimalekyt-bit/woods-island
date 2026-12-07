@@ -35,6 +35,9 @@ export interface Settings {
   monitorFollowCursor: boolean;
   fullscreenMoveToOtherMonitor: boolean;
   positionMode: string;
+  positionX: number;
+  positionY: number;
+  positionFlush: boolean;
   allMonitors: boolean;
   batteryBar: boolean;
   batteryBarHeight: number;
@@ -228,7 +231,7 @@ export interface RustCommands {
   pets_import_codex: { args: {  }; result: JsonValue };
   pets_asset: { args: { id: string }; result: string };
   report_page_scale: { args: { width?: number | null }; result: void };
-  report_island_rect: { args: { x: number; y: number; w: number; h: number; expanded: boolean; tucked: boolean; through: boolean; attachmentRight?: number | null; attachmentBottom?: number | null; settling?: boolean | null }; result: JsonValue };
+  report_island_rect: { args: { x: number; y: number; w: number; h: number; expanded: boolean; tucked: boolean; through: boolean; attachmentRight?: number | null; attachmentBottom?: number | null; settling?: boolean | null; attachmentLeft?: number | null; attachmentTop?: number | null; sidePreview?: number | null }; result: JsonValue };
   web_ai_popped: { args: {  }; result: string | null };
   web_ai_open: { args: { service?: string | null }; result: boolean };
   web_ai_embed: { args: { service?: string | null; x?: number | null; y?: number | null; width?: number | null; height?: number | null; focus?: boolean | null; word?: number | null }; result: boolean };
@@ -344,6 +347,9 @@ export interface RustCommands {
   web_ai_permissions_reset: { args: { service?: string | null }; result: number };
   hover: { args: { state?: boolean | null }; result: boolean };
   island_tall: { args: { on?: boolean | null }; result: boolean };
+  island_layout: { args: {  }; result: JsonValue };
+  island_placement_drag: { args: { grabX: number; grabY: number }; result: boolean };
+  island_placement_flush: { args: {  }; result: boolean };
   set_island_hidden: { args: { hidden?: boolean | null }; result: boolean };
   fullscreen: { args: {  }; result: boolean };
   fullscreen_hide_toggle: { args: {  }; result: boolean };

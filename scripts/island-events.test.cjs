@@ -73,6 +73,17 @@ test('Hotkey panels stay open until entered; closing rechecks pin, hold, drag an
     f.state[field] = true; f.advance(350); assert.equal(f.state.expanded, true, field);
   }
 });
+test('Clicking a pill at the taskbar keeps it open when the lift moves the panel away from the cursor', () => {
+  const f = interactionFixture();
+  Object.assign(f.state,{expanded:true,hovered:true,openedBy:'click',enteredSinceOpen:false,placedLayout:{clearance:48}});
+  f.controller.hover(false); f.advance(1000);
+  assert.equal(f.state.expanded,true);
+  f.controller.hover(true); f.controller.hover(false); f.advance(350);
+  assert.equal(f.state.expanded,false);
+  Object.assign(f.state,{expanded:true,enteredSinceOpen:false});
+  f.controller.outsideClick();
+  assert.equal(f.state.expanded,false);
+});
 test('WebAI release uses the collapse delay; outside click respects asks and pin; dispose cancels all work', () => {
   const f = interactionFixture(); f.state.expanded = true; f.state.openedBy = 'click';
   f.controller.webAiActive(true); f.controller.hover(false); assert.equal(f.tasks.size, 0);

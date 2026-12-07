@@ -9,7 +9,8 @@ import { emptyTimer as bd, startTimer as Cd, readTimer as kd, timerLabel, parseT
 import { useMultiTimerStore, timerRemainingMs, formatClockMs } from '../timer/multi';
 import { MediaSourcePicker } from '../media/MediaSources';
 import { invoke as typedInvoke } from '../ipc/client';
-import { CollapsedTrack, MediaTitle } from '../components/CollapsedTrack';
+import { CollapsedTrack, MediaTitle, PauseBadge } from '../components/CollapsedTrack';
+import { SideTrackIdentity } from '../components/SideTrackIdentity';
 import { PeripheralPanel } from '../peripherals/PeripheralPanel';
 import { LauncherAppPicker } from '../components/LauncherAppPicker';
 import { focusInputAfterActivation } from '../island/input-focus';
@@ -1595,7 +1596,7 @@ function om() {
   if (e.length === 0) return null;
   let t = e[0],
     n = t.total ? Math.min(1, t.size / t.total) : null,
-    r = 2 * Math.PI * 6,
+    circumference = 2 * Math.PI * 6,
     i = e.map((e) => `${e.phase==='staging'?r('Подготовка: ','Preparing: '):''}${e.name}${e.total ? ` · ${Math.round((100 * e.size) / e.total)}%` : ``}`).join(`
 `);
   return (0, jsxRuntime.jsxs)(`span`, {
@@ -1632,8 +1633,8 @@ function om() {
                 stroke: `var(--color-accent-ink, #8ea2ff)`,
                 strokeWidth: `2`,
                 strokeLinecap: `round`,
-                strokeDasharray: r,
-                strokeDashoffset: r * (1 - n),
+                strokeDasharray: circumference,
+                strokeDashoffset: circumference * (1 - n),
                 transform: `rotate(-90 8 8)`,
                 style: { transition: `stroke-dashoffset 0.6s ease-out` },
               }),
@@ -2399,6 +2400,105 @@ function Vm() {
     now: i,
   };
 }
+export function SidePill({ mode, mediaPill, side, reduced, width, minHeight, reportHeight }) {
+  const container = ReactRuntime.useRef(null);
+  ReactRuntime.useLayoutEffect(() => {
+    const node = container.current;
+    const measure = () => reportHeight(node.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [reportHeight]);
+  const activity = { liveDownloads: mm, liveUpdating: hm, liveRecording: Zp, liveDictation: tm }[mode];
+  return jsxRuntime.jsx('div', {
+    ref: container,
+    className: 'wi-side-pill',
+    style: { width, minHeight },
+    'data-side-activity': activity ? mode : undefined,
+    children: activity ? jsxRuntime.jsx(activity, {}) : jsxRuntime.jsx(SidePillWidgets, {
+      mediaPill: mode === 'liveMedia' ? mediaPill : null, side, reduced,
+    }),
+  });
+}
+
+function SidePillWidgets({ mediaPill, side, reduced }) {
+  const hasCharacter = be();
+  const definition = ne();
+  const streaming = re(state => state.streaming);
+  const accent = useIslandStore(state => state.accent);
+  const large = useIslandStore(state => state.settings?.characterSize === 'large');
+  const media = useIslandStore(state => state.media);
+  const { shelf, time, charge, now } = Vm();
+  return jsxRuntime.jsxs(ReactRuntime.Fragment, {
+    children: [
+      hasCharacter
+        ? jsxRuntime.jsx(LiveCharacter, { mood: streaming ? 'think' : mediaPill && media?.playing ? 'music' : undefined,
+          accent: streaming ? null : accent, width: 43, height: large ? 42 : 32 })
+        : definition.face && (!mediaPill || mediaPill === 'normal') &&
+          jsxRuntime.jsx('span', { 'data-attached-face-slot': true, className: 'wi-side-face-space', 'aria-hidden': true }),
+      mediaPill && media && jsxRuntime.jsx(SidePillMedia, { kind: mediaPill, media, accent, side, reduced }),
+      time,
+      jsxRuntime.jsxs('div', { className: 'wi-side-weather', children: [charge, now] }),
+      jsxRuntime.jsx(cm, {}),
+      jsxRuntime.jsxs('div', { className: 'wi-side-status', children: [
+        jsxRuntime.jsx(dm, {}), jsxRuntime.jsx(sm, {}), shelf > 0 && jsxRuntime.jsx(gm, { count: shelf }),
+      ] }),
+    ],
+  });
+}
+
+function setSideTrackHover(id, hovered) {
+  const previous = useIslandStore.getState().sideTrackHover;
+  if (hovered && previous !== id) useIslandStore.setState({ sideTrackHover: id });
+  if (!hovered && previous === id) useIslandStore.setState({ sideTrackHover: null });
+}
+
+function SidePillMedia({ kind, media, accent, side, reduced }) {
+  const lyric = useIslandStore(state => kind === 'lyrics' ||
+    (kind === 'player' && state.settings?.lyrics === true && state.settings?.lyricsInPlayer !== false));
+  const enabled = useIslandStore(state => state.placedLayout?.mode === side && !state.expanded && !state.palette &&
+    !state.peek && !state.dragOver && !state.placementPressing && !state.placementDragging && state.settings?.through !== true);
+  const details = {
+    title: media.title || r('Без названия', 'Untitled'), artist: media.artist, side, reduced, enabled,
+    showCaption: kind !== 'normal', onHoverChange: setSideTrackHover,
+    artwork: jsxRuntime.jsxs('span', { className: 'relative flex', children: [
+      jsxRuntime.jsx(kp, { size: 29, radius: 7, showSpectrum: false }),
+      jsxRuntime.jsx(PauseBadge, { playing: media.playing }),
+    ] }),
+    largeArtwork: jsxRuntime.jsx(kp, { size: 36, radius: 8, showSpectrum: false }),
+  };
+  return jsxRuntime.jsxs('div', {
+    className: 'wi-side-track',
+    'data-media-pill': kind,
+    children: [
+      lyric ? jsxRuntime.jsx(SidePillLyric, details) : jsxRuntime.jsx(SideTrackIdentity, details),
+      kind === 'player' && jsxRuntime.jsx(SidePillTransport, { media, accent }),
+    ],
+  });
+}
+
+function SidePillLyric(details) {
+  const { lines, index } = zm();
+  return jsxRuntime.jsx(SideTrackIdentity, { ...details, lyric: lines[index]?.text });
+}
+
+function SidePillTransport({ media, accent }) {
+  const seek = usePlaybackPosition(media);
+  const button = (action, title, Icon, handler) => jsxRuntime.jsx('button', {
+    type: 'button', [`data-pill-${action}`]: true, title, 'aria-label': title,
+    onClick: Hm(handler), children: jsxRuntime.jsx(Icon, { size: 13, fill: 'currentColor' }),
+  });
+  return jsxRuntime.jsxs(ReactRuntime.Fragment, { children: [
+    media.durationMs > 0 && jsxRuntime.jsx(Am, { seek, tint: accent ?? 'var(--color-ink)', className: 'wi-side-seek' }),
+    jsxRuntime.jsxs('div', { className: 'wi-side-transport', children: [
+      button('prev', r('Предыдущий трек', 'Previous track'), pp, () => void i.mediaControl('prev')),
+      button('toggle', media.playing ? r('Пауза', 'Pause') : r('Играть', 'Play'), media.playing ? rp : lp, togglePlayback),
+      button('next', r('Следующий трек', 'Next track'), hp, () => void i.mediaControl('next')),
+    ] }),
+  ] });
+}
+
 var Hm = (e) => (t) => {
   (t.stopPropagation(), e());
 };

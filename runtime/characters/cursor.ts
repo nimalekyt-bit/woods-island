@@ -35,7 +35,7 @@ export function createCursorTracker(dependencies: CursorDependencies) {
       return () => { listeners.delete(listener); };
     },
     setNative(next: NativeCursor | null) {
-      if (dependencies.now() - lastMouseMove < NATIVE_CURSOR_GRACE_MS) return;
+      if (next && dependencies.now() - lastMouseMove < NATIVE_CURSOR_GRACE_MS) return;
       update(next ? { x: dependencies.viewportWidth() / 2 + next[0], y: next[1] } : null);
     },
     dispose: removeMouseListener,

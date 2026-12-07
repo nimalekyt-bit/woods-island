@@ -408,7 +408,7 @@ async function quit(client) {
     assert.equal(created.status,0,created.stderr);
   }
   async function launch(){
-    proc = spawn(exe, [], { cwd: directory, windowsHide: true, stdio: ['ignore','pipe','pipe'], env: { ...process.env, TEMP:scratchDir, TMP:scratchDir, APPDATA: path.join(directory, 'appdata'), WOODS_ISLAND_DATA_DIR: dataDir, WOODS_ISLAND_AGENT_HOME:agentHome, WOODS_ISLAND_NODE:process.execPath, WOODS_ISLAND_STEAM_PATH:path.join(directory,'steam'), WOODS_ISLAND_MUSIC_PORT:String(musicPort), WOODS_ISLAND_WEATHER_URL:weatherUrl, WOODS_ISLAND_LYRICS_URL:weatherUrl.replace('/forecast','/lyrics'), WOODS_ISLAND_WEBAI_TEST_URL:webAiUrl, WOODS_ISLAND_PASSIVE_QA:'1', WOODS_QA_SKIP_CLIPBOARD:'1', WOODS_PHONE_QA_LOOPBACK:'1', WEBVIEW2_USER_DATA_FOLDER:path.join(directory,'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+    proc = spawn(exe, [], { cwd: directory, windowsHide: true, stdio: ['ignore','pipe','pipe'], env: { ...process.env, TEMP:scratchDir, TMP:scratchDir, APPDATA: path.join(directory, 'appdata'), WOODS_ISLAND_DATA_DIR: dataDir, WOODS_ISLAND_AGENT_HOME:agentHome, WOODS_ISLAND_NODE:process.execPath, WOODS_ISLAND_STEAM_PATH:path.join(directory,'steam'), WOODS_ISLAND_MUSIC_PORT:String(musicPort), WOODS_ISLAND_WEATHER_URL:weatherUrl, WOODS_ISLAND_LYRICS_URL:weatherUrl.replace('/forecast','/lyrics'), WOODS_ISLAND_WEBAI_TEST_URL:webAiUrl, WOODS_ISLAND_PASSIVE_QA:'1', WOODS_QA_PASSIVE_DOCK:'1', WOODS_QA_SKIP_CLIPBOARD:'1', WOODS_PHONE_QA_LOOPBACK:'1', WEBVIEW2_USER_DATA_FOLDER:path.join(directory,'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
     proc.stdout.on('data', data => process.stdout.write(data));
     proc.stderr.on('data', data => process.stderr.write(data));
     proc.on('exit', (code, signal) => console.log(`Native process exited: code=${code}, signal=${signal}`));
@@ -3153,9 +3153,10 @@ async function quit(client) {
       let color=0,trail=0,exposedWire=0;
       if(canvas){
         const view=canvas.width/parseFloat(canvas.style.width);
-        const colors=canvas.getContext('2d').getImageData(0,0,canvas.width,Math.ceil(20*view)).data;
-        for(let i=0;i<colors.length;i+=4)if(colors[i+3]>32&&Math.max(colors[i],colors[i+1],colors[i+2])-Math.min(colors[i],colors[i+1],colors[i+2])>28)color++;
         const canvasStart=-parseFloat(canvas.style.left),canvasTop=-parseFloat(canvas.style.top);
+        const colors=canvas.getContext('2d').getImageData(0,0,canvas.width,Math.min(canvas.height,Math.ceil((canvasTop+20)*view))).data;
+        const firstRow=Math.max(0,Math.floor((canvasTop-12)*view));
+        for(let i=firstRow*canvas.width*4;i<colors.length;i+=4)if(colors[i+3]>32&&Math.max(colors[i],colors[i+1],colors[i+2])-Math.min(colors[i],colors[i+1],colors[i+2])>28)color++;
         for(let y=Math.floor((canvasTop+4)*view);y<Math.ceil((canvasTop+7)*view);y++){
           for(let x=Math.floor((canvasStart+Number(svg.getAttribute('width'))*.22)*view);x<Math.ceil((canvasStart+Number(svg.getAttribute('width'))*.78)*view);x++){
             const i=(y*canvas.width+x)*4;
@@ -3198,7 +3199,9 @@ async function quit(client) {
       samples.push({label,...metrics});
     };
     try {
-      await main.invoke('settings_set',{settings:{style:'capsule',theme:'dark',positionMode:'top',snow:'on',snowFall:false,snowCap:true,garland:'wave',reducedMotion:'full',scale:100,autoHide:false}});
+      await main.invoke('settings_set',{settings:{style:'capsule',theme:'dark',positionMode:'top',snow:'on',snowFall:false,snowCap:true,
+        garland:'wave',reducedMotion:'full',scale:100,autoHide:false,character:'none',liquidWith:false,moduleMedia:false}});
+      await main.evaluate("window.dispatchEvent(new MouseEvent('mousemove',{clientX:-2000,clientY:-2000}))");
       const open=expanded=>main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.setState({expanded:${expanded},palette:false,peek:null,pinned:false,tall:false,tab:'home'});})()`);
       await open(false);await validate(main,'capsule',true);
       await open(true);await validate(main,'expanded',true);
@@ -3216,6 +3219,46 @@ async function quit(client) {
       await main.invoke('plugin:window|close',{label:'settings'}).catch(()=>{});
       await waitForWindowClosed('/settings.html');
     }
+  });
+  await check('Still winter decorations follow the live pill corners at a fixed size', async () => {
+    const previous = await main.invoke('settings_get');
+    const geometry = `(() => {
+      const pill = document.querySelector('[data-island]');
+      const snow = pill.querySelector('[data-snow-cap]');
+      const canvas = pill.querySelector('[data-garland]');
+      if (!snow?.getAttribute('d') || !canvas?.width) return null;
+      const rgba = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      let hash = 2166136261;
+      for (let i=0;i<rgba.length;i+=4) {
+        if (rgba[i+3]) hash = Math.imul(hash^rgba[i]^rgba[i+1]^rgba[i+2]^rgba[i+3],16777619);
+      }
+      return {w:pill.offsetWidth,h:pill.offsetHeight,radius:parseFloat(getComputedStyle(pill).borderTopLeftRadius),
+        snow:snow.getAttribute('d'),lamps:hash};
+    })()`;
+    try {
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>{
+        ot.getState().close(); ot.setState({peek:null,pinned:false,palette:false,tab:'home'});
+      })`);
+      const samples = [];
+      for (const character of ['none','liquid']) {
+        await main.invoke('settings_set',{settings:{positionMode:'bottom',positionX:.52,positionY:1,
+          positionFlush:true,style:'capsule',islandRadius:100,character,liquidWith:false,moduleMedia:false,
+          snow:'on',snowCap:true,snowFall:false,garland:'wave',reducedMotion:'reduce',
+          allMonitors:false,autoHide:false,scale:100}});
+        await waitFor(main,`${geometry}?.radius > 12`,'Winter effects with the full corner radius');
+        await pause(250);
+        const before = await main.evaluate(geometry);
+        await main.invoke('settings_set',{settings:{islandRadius:40}});
+        await waitFor(main,`${geometry}?.radius <= 11`,'Reduced corner radius');
+        await pause(250);
+        const after = await main.evaluate(geometry);
+        assert.deepEqual([before.w,before.h],[after.w,after.h]);
+        assert.notEqual(after.lamps,before.lamps,character+' garland follows the new corners');
+        assert.notEqual(after.snow,before.snow,character+' snow cap follows the new corners');
+        samples.push({character,before:before.radius,after:after.radius});
+      }
+      return samples;
+    } finally { await main.invoke('settings_set',{settings:previous}); }
   });
   await check('Woods 1.4.4 position modes keep the pill inside the native work area', async () => {
     const previous = await main.invoke('settings_get');
@@ -3251,25 +3294,724 @@ async function quit(client) {
       await main.invoke('settings_set',{settings:Object.fromEntries(keys.filter(key=>key in previous).map(key=>[key,previous[key]]))});
     }
   });
+  await check('Custom island placement keeps the spring and native hitbox on the chosen screen', async () => {
+    const previous = await main.invoke('settings_get');
+    const monitor = (await main.invoke('monitors_list')).find(item => item.primary);
+    assert(monitor);
+    const crop = `(() => {
+      const pill = document.querySelector('[data-island]');
+      const r = pill.getBoundingClientRect();
+      return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom,
+        layout:pill.closest('[data-island-layout]').dataset.islandLayout,
+        direction:pill.closest('[data-opens]').dataset.opens, vw:innerWidth,vh:innerHeight};
+    })()`;
+    const current = () => main.evaluate(crop);
+    const dockBounds = () => {
+      const code = `
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Text;
+        using System.Runtime.InteropServices;
+        public static class WoodsDockBounds {
+          public delegate bool Callback(IntPtr hwnd, IntPtr unused);
+          [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+          [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr unused);
+          [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+          [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+          [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+          [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+          public static Rect Read(uint pid) {
+            SetThreadDpiAwarenessContext(new IntPtr(-4));
+            Rect found = new Rect();
+            EnumWindows((hwnd, _) => {
+              uint owner;
+              GetWindowThreadProcessId(hwnd, out owner);
+              if (owner != pid || !IsWindowVisible(hwnd)) return true;
+              var name = new StringBuilder(128);
+              GetClassName(hwnd, name, name.Capacity);
+              return name.ToString() != "WoodsIslandSideDock" || !GetWindowRect(hwnd, out found);
+            }, IntPtr.Zero);
+            return found;
+          }
+        }
+'@
+        [WoodsDockBounds]::Read(${proc.pid}) | ConvertTo-Json -Compress
+      `;
+      const result = spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',
+        Buffer.from(code,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true});
+      assert.equal(result.status,0,result.stderr);
+      return JSON.parse(result.stdout.trim());
+    };
+    const fold = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      ot.getState().close(); ot.setState({palette:false,peek:null,pinned:false,tab:'home'});
+    })`);
+    const samples = [];
+    try {
+      await fold();
+      assert.deepEqual(await main.invoke('settings_set',{settings:{
+        monitor:monitor.name, monitorFollowCursor:false, allMonitors:false, autoHide:false, openOnHover:false,
+        fullscreenMoveToOtherMonitor:false, style:'capsule', scale:100, character:'liquid',
+        snow:'on', snowFall:false, snowCap:true, garland:'wave', reducedMotion:'full', moduleMedia:false,
+      }}), []);
+      for (const [mode,x,y,direction] of [
+        ['left',0,.38,'right'], ['right',1,.62,'left'], ['floating',.3,.31,'down'],
+        ['floating',.69,.72,'up'], ['top',.18,0,'down'], ['bottom',.81,1,'up'],
+      ]) {
+        assert.deepEqual(await main.invoke('settings_set',{settings:{positionMode:mode,positionX:x,positionY:y}}), []);
+        await waitFor(main,`${crop}.direction === '${direction}' && ${crop}.layout === '${mode}'`,`${mode} placement`);
+        await pause(850);
+        const folded = await current();
+        const native = await main.invoke('window_diagnostics');
+        assert(native.bounds, mode + ' has a hitbox');
+        assert(Math.abs(native.bounds[0] - folded.x * native.pageFactor) <= 3, mode + ' hitbox x matches paint');
+        assert(Math.abs(native.bounds[1] - folded.y * native.pageFactor) <= 3, mode + ' hitbox y matches paint');
+        assert(Math.abs(native.bounds[2] - folded.right * native.pageFactor) <= 4, mode + ' hitbox right matches paint');
+        assert(Math.abs(native.bounds[3] - folded.bottom * native.pageFactor) <= 4, mode + ' hitbox bottom matches paint');
+        if (mode === 'left' || mode === 'right') {
+          assert(folded.w <= 55 && folded.h > folded.w * 2.2, mode + ' has a slim vertical pill');
+        }
+        assert(await main.evaluate(`document.querySelector('[data-character="liquid"] [fill="none"]')?.getAttribute('d')?.length > 100`));
+        assert(await main.evaluate(`!!document.querySelector('[data-holiday-effects] canvas')`));
+        if (mode === 'left') {
+          await main.evaluate(`window.dispatchEvent(new MouseEvent('mousemove',{clientX:${folded.right+27},clientY:${folded.y+folded.h/2}}))`);
+          await waitFor(main,`document.querySelector('[data-character="liquid"] path')?.getBBox().height > ${folded.w+5}`,
+            'Side liquid contour bends toward the pointer');
+        }
+        if (direction === 'up') {
+          const before = await main.evaluate(`document.querySelector('[data-snow-cap]').getAttribute('d')`);
+          await main.evaluate(`window.dispatchEvent(new MouseEvent('mousemove',{clientX:${folded.x+folded.w/2},clientY:${folded.y-26}}))`);
+          await waitFor(main,`document.querySelector('[data-snow-cap]').getAttribute('d') !== ${JSON.stringify(before)}`,
+            'Snow follows the upward liquid wave');
+        }
+        await main.command('Input.dispatchMouseEvent',{type:'mousePressed',x:folded.x+folded.w/2,y:folded.y+folded.h/2,button:'left',buttons:1,clickCount:1});
+        await main.command('Input.dispatchMouseEvent',{type:'mouseReleased',x:folded.x+folded.w/2,y:folded.y+folded.h/2,button:'left',buttons:0,clickCount:1});
+        await waitFor(main,`${crop}.w > ${folded.w+80} && ${crop}.h > ${folded.h+30}`,mode+' opens via click');
+        await pause(800);
+        const opened = await current();
+        const after = await main.invoke('window_diagnostics');
+        const world = (rect, window) => ({
+          left: window.left + rect.x * window.pageFactor,
+          right: window.left + rect.right * window.pageFactor,
+          top: window.top + rect.y * window.pageFactor,
+          bottom: window.top + rect.bottom * window.pageFactor,
+        });
+        const beforeWorld = world(folded, native), afterWorld = world(opened, after);
+        assert(opened.x >= 0 && opened.y >= 0 && opened.right <= opened.vw + 1 && opened.bottom <= opened.vh + 1, mode + ' stays in the canvas');
+        if (mode === 'left') assert(Math.abs(afterWorld.left - beforeWorld.left) <= 3, 'Left opens inward');
+        if (mode === 'right') assert(Math.abs(afterWorld.right - beforeWorld.right) <= 3, 'Right opens inward');
+        if (mode === 'top') assert(Math.abs(afterWorld.top - beforeWorld.top) <= 3, 'Top opens downwards');
+        if (mode === 'bottom') assert(Math.abs(afterWorld.bottom - beforeWorld.bottom) <= 3, 'Bottom opens upwards');
+        if (mode === 'floating' && direction === 'up') assert(afterWorld.top < beforeWorld.top - 70,
+          'Lower floating pill opens upwards '+JSON.stringify({beforeWorld,afterWorld}));
+        if (mode === 'floating' && direction === 'down') assert(afterWorld.bottom > beforeWorld.bottom + 70, 'Upper floating pill opens downwards');
+        await fold();
+        samples.push({mode,direction,folded,opened,beforeWorld,afterWorld});
+      }
+      await main.invoke('settings_set',{settings:{positionMode:'right',positionX:1,positionY:.5,launcherDock:true,launcherDockSide:'right'}});
+      await waitFor(main,`${crop}.layout === 'right'`,'island and dock share the right side');
+      await pause(900);
+      const native = await main.invoke('window_diagnostics');
+      const dock = dockBounds();
+      assert(dock.bottom > dock.top && dock.right > dock.left, 'The dock stays visible on a shared edge');
+      const top = native.top + native.bounds[1], bottom = native.top + native.bounds[3];
+      assert(dock.right > native.left + native.bounds[2] && (dock.bottom < top || dock.top > bottom),
+        'The native dock clears the folded island on the same edge');
+      await main.invoke('open_settings',{section:'appearance'});
+      const pages = await pagesReady(page => page.url.endsWith('/settings.html'));
+      const settings = await attach(pages.find(page => page.url.endsWith('/settings.html')));
+      await waitFor(settings,`document.querySelector('[data-position-editor]')?.getClientRects().length > 0`,'screen map');
+      await pause(220);
+      const map = await settings.evaluate(`(() => {
+        const map = document.querySelector('[data-position-editor] [data-preview-edge]');
+        map.scrollIntoView({block:'center',behavior:'instant'});
+        const r = map.getBoundingClientRect(), p = map.querySelector('[data-map-pill]').getBoundingClientRect();
+        const startX=p.left+p.width/2,startY=p.top+p.height/2;
+        return { x:r.left+5,y:r.top+r.height*.58,startX,startY,
+          visible:!!document.elementFromPoint(startX,startY)?.closest('[data-map-pill]') };
+      })()`);
+      assert(map.visible, 'The screen map pill is reachable');
+      await settings.command('Emulation.setFocusEmulationEnabled',{enabled:true});
+      await settings.evaluate(`(() => {
+        window.__woodsMapPointer = [];
+        for (const name of ['pointerdown','pointermove','pointerup','pointercancel','gotpointercapture','lostpointercapture']) {
+          window.addEventListener(name, event => window.__woodsMapPointer.push({
+            name,id:event.pointerId,buttons:event.buttons,primary:event.isPrimary,x:event.clientX,y:event.clientY,
+            target:event.target?.className?.baseVal || event.target?.className,
+          }), true);
+        }
+      })()`);
+      await settings.command('Input.dispatchMouseEvent',{type:'mouseMoved',x:map.startX,y:map.startY,button:'none',buttons:0});
+      await settings.command('Input.dispatchMouseEvent',{type:'mousePressed',x:map.startX,y:map.startY,button:'left',buttons:1,clickCount:1});
+      for (const frac of [.18,.42,.7,1]) {
+        await settings.command('Input.dispatchMouseEvent',{type:'mouseMoved',x:map.startX+(map.x-map.startX)*frac,
+          y:map.startY+(map.y-map.startY)*frac,button:'left',buttons:1});
+        await pause(22);
+      }
+      try {
+        await waitFor(settings,`!!document.querySelector('[data-preview-edge="left"] [data-map-preview][data-vertical]')`,'vertical preview');
+      } catch(error) {
+        const state = await settings.evaluate(`(() => {
+          const el = document.querySelector('[data-preview-edge]');
+          return {edge:el?.dataset.previewEdge,moving:el?.hasAttribute('data-moving'),events:window.__woodsMapPointer?.slice(-18),
+            target:document.elementFromPoint(${map.x},${map.y})?.outerHTML.slice(0,180)};
+        })()`);
+        assert.fail(error.message + ' · ' + JSON.stringify({state,map}));
+      }
+      await settings.command('Input.dispatchMouseEvent',{type:'mouseReleased',x:map.x,y:map.y,button:'left',buttons:0,clickCount:1});
+      await waitFor(main,`${crop}.layout === 'left'`,'dragging on the map moves the native island');
+      const saved = await main.invoke('settings_get');
+      assert.equal(saved.positionMode, 'left');
+      assert(Math.abs(saved.positionY - .58) < .04);
+      return samples;
+    } finally {
+      await main.invoke('settings_set',{settings:previous});
+      await main.invoke('plugin:window|close',{label:'settings'}).catch(()=>{});
+      await waitForWindowClosed('/settings.html');
+      await fold();
+    }
+  });
+  await check('Flush island edges and arbitrary taskbar positions keep a continuous opening and native hitbox', async () => {
+    const previous = await main.invoke('settings_get');
+    const fold = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      ot.getState().close(); ot.setState({palette:false,peek:null,pinned:false,tab:'home'});
+    })`);
+    const geometry = `(() => {
+      const pill = document.querySelector('[data-island]'), r = pill.getBoundingClientRect();
+      const shell = pill.closest('[data-island-layout]'), style = getComputedStyle(pill);
+      const body = shell.dataset.opens === 'up' ? pill.querySelector('[data-character=liquid] > path') : null;
+      const ears = Array.from(pill.querySelectorAll(':scope > .notch-ear'), ear => ear.getBoundingClientRect().width);
+      const liquid = body && {
+        ears: Math.max(0, -body.getBBox().x - r.width/2),
+        bottomCorners: [-1,1].map(side => body.isPointInFill(new DOMPoint(side*(r.width/2-1), 1))),
+      };
+      return {x:r.x, y:r.y, right:r.right, bottom:r.bottom, w:r.width, h:r.height,
+        mode:shell.dataset.islandLayout, lane:!!shell.dataset.taskbarLane, flush:!!shell.dataset.flush, ears, liquid,
+        radii:[style.borderTopLeftRadius,style.borderTopRightRadius,style.borderBottomLeftRadius,style.borderBottomRightRadius].map(parseFloat)};
+    })()`;
+    const world = async () => {
+      const [r, w] = await Promise.all([main.evaluate(geometry), main.invoke('window_diagnostics')]);
+      return {...r, left: w.left + r.x * w.pageFactor, top: w.top + r.y * w.pageFactor,
+        right: w.left + r.right * w.pageFactor, bottom: w.top + r.bottom * w.pageFactor};
+    };
+    const click = async modifiers => {
+      const {x,y,w,h} = await main.evaluate(geometry);
+      for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+        await main.command('Input.dispatchMouseEvent',{type,button:'left',buttons,x:x+w/2,y:y+h/2,clickCount:1,modifiers});
+    };
+    const seamLit = () => main.evaluate(`(() => {
+      const pill = document.querySelector('[data-island]'), r = pill.getBoundingClientRect();
+      const canvas = pill.querySelector('[data-garland]'), c = canvas.getBoundingClientRect(), s = canvas.width/c.width;
+      const edge = pill.closest('[data-island-layout]').dataset.islandLayout;
+      const side = edge==='left'||edge==='right';
+      const x = side ? edge === 'left' ? r.left : r.right-6 : r.left+r.width*.3;
+      const y = side ? r.top+r.height*.25 : edge==='top' ? r.top : r.bottom-6;
+      const data=canvas.getContext('2d').getImageData(Math.round((x-c.left)*s),Math.round((y-c.top)*s),
+        Math.ceil((side?6:r.width*.4)*s),Math.ceil((side?r.height*.5:6)*s)).data;
+      let count=0;
+      for(let i=3;i<data.length;i+=4) if(data[i]>20)count++;
+      return count;
+    })()`);
+    try {
+      const monitor = (await main.invoke('monitors_list')).find(item => item.primary);
+      assert(monitor);
+      await fold();
+      await main.invoke('settings_set',{settings:{monitor:monitor.name,style:'notch',character:'liquid',liquidWith:true,
+        positionFlush:true,scale:100,notchBar:false,autoHide:false,showNotifications:true,through:false,openOnHover:false,
+        moduleMedia:false,allMonitors:false,monitorFollowCursor:false,reducedMotion:'full',
+        snow:'on',snowCap:false,snowFall:false,garland:'wave'}});
+      const outputs = [];
+      for (const [mode,x,y,extent,corners] of [
+        ['top',.5,0,monitor.top,[0,1]], ['left',0,.5,monitor.left,[0,2]], ['right',1,.5,monitor.left+monitor.width,[1,3]],
+      ]) {
+        if(monitor.taskbar?.edge===mode)continue;
+        assert.deepEqual(await main.invoke('settings_set',{settings:{positionMode:mode,positionX:x,positionY:y,positionFlush:false,style:'notch'}}),[]);
+        await waitFor(main,`${geometry}.mode === '${mode}' && ${geometry}.flush`,'Flushed '+mode);
+        await pause(600);
+        const joined = await world();
+        assert(Math.abs(joined[mode] - extent)<=2,JSON.stringify({mode,joined,extent}));
+        assert(corners.every(index=>joined.radii[index]<.5),'Joined edge is flat '+mode);
+        assert(joined.radii.some(radius=>radius>9),'Inner edge remains rounded');
+        assert.equal(await seamLit(),0,'Notch garland clears the seam '+mode);
+        await main.invoke('settings_set',{settings:{style:'capsule',positionFlush:true}});
+        await pause(650);
+        const capsule = await world();
+        assert(Math.abs(capsule[mode]-extent)<=2 && capsule.radii.every(radius=>radius>9),'Capsule retains its rounded corners at the physical edge '+mode);
+        assert((await seamLit())>5,'Capsule has a closed garland perimeter '+mode);
+        await click(8);
+        await waitFor(main,`!${geometry}.flush`,'Shift-click restored padding');
+        await pause(620);
+        const padded = await world();
+        assert(Math.abs(padded[mode]-extent)>=6,'Restored the original gap '+mode);
+        outputs.push({mode,joined,capsule,padded});
+      }
+      const bar = (await main.invoke('monitors_list')).find(item=>item.primary)?.taskbar;
+      if (bar?.edge === 'bottom') {
+        const targets = [...bar.lanes.slice(0,2).map(([start,end],index)=>start+(end-start)*(index===0?.42:.61)), .5,.64];
+        for (const [index,x] of targets.entries()) {
+          const character = index === 1 ? 'none' : 'liquid';
+          await main.invoke('settings_set',{settings:{positionMode:'bottom',positionX:x,positionY:1,
+            positionFlush:false,style:'notch',character,liquidWith:false,snowCap:index===0}});
+          await waitFor(main,`${geometry}.mode === 'bottom' && ${geometry}.flush`,'Bottom flush position');
+          await pause(620);
+          const joined = await world();
+          assert(Math.abs(joined.bottom - (monitor.top+monitor.height)) <= 2,'folded pill touches the physical bottom');
+          assert(Math.abs((joined.left+joined.right)/2 - (monitor.left+x*monitor.width))<=3,JSON.stringify({x,joined}));
+          const assertNotch = value => {
+            assert(value.radii.slice(2).every(radius=>radius<.5),'Folded bottom corners are square');
+            if (character === 'liquid') {
+              assert(value.liquid?.ears>5,'Folded liquid shape has notch ears');
+              assert.deepEqual(value.liquid.bottomCorners,[true,true],'The liquid shape fills the joined bottom');
+            } else {
+              assert.equal(value.liquid,null);
+              assert(value.ears.length===2 && value.ears.every(width=>width>10),'Folded plain shape has notch ears');
+            }
+          };
+          assertNotch(joined);
+          assert.equal(await seamLit(),0,'Bottom notch garland clears the seam');
+          if(index===0) {
+            await main.invoke('settings_set',{settings:{style:'capsule',positionFlush:true}});
+            await pause(620);
+            const capsule = await world();
+            assert(Math.abs(capsule.bottom-joined.bottom)<=2 && capsule.radii.every(radius=>radius>9));
+            assert((await seamLit())>5,'Bottom capsule uses the full garland');
+            await main.invoke('settings_set',{settings:{style:'notch',positionFlush:true}});
+            await pause(620);
+            assertNotch(await world());
+          }
+          await click(0);
+          await waitFor(main,`${geometry}.h > ${joined.h+70}`,'Panel opens up from the taskbar');
+          await pause(760);
+          const expanded = await world();
+          const placement = await main.invoke('island_layout');
+          assert(expanded.bottom <= joined.bottom - placement.clearance * monitor.scale + 3,JSON.stringify({joined,expanded,placement}));
+          if (placement.clearance > 0) {
+            assert(expanded.radii.every(radius=>radius>9 && Math.abs(radius-expanded.radii[0])<.5),
+              'The raised notch rounds all four corners: '+JSON.stringify(expanded));
+            if (character === 'liquid') {
+              assert(expanded.liquid?.ears<.5,'The liquid ears retract');
+              assert.deepEqual(expanded.liquid.bottomCorners,[false,false],'The liquid body rounds its bottom corners');
+            } else {
+              assert(expanded.ears.every(width=>width<.5),'The plain ears retract');
+            }
+            assert((await seamLit())>5,'The raised panel gets lamps along the detached edge');
+            assert.equal((await main.invoke('settings_get')).style,'notch','The raised shape preserves the saved style');
+            if (index < 2) {
+              const shot = await main.command('Page.captureScreenshot',{format:'png'});
+              await fs.writeFile(path.join(directory,`raised-notch-${character}.png`),Buffer.from(shot.data,'base64'));
+            }
+          }
+          await fold();
+          await pause(720);
+          const returned = await world();
+          assert(Math.abs(joined.bottom-returned.bottom)<=2,'Folded panel returns to the very edge');
+          assertNotch(returned);
+          assert.equal(await seamLit(),0,'The garland clears the seam again after closing');
+          outputs.push({mode:'taskbar',joined,expanded,returned});
+        }
+      }
+      await main.invoke('settings_set',{settings:{positionMode:'floating',positionX:.48,positionY:.72,positionFlush:false,style:'notch'}});
+      await waitFor(main,`${geometry}.mode === 'floating' && !${geometry}.flush`,'The freely placed pill is a capsule');
+      await pause(550);
+      assert((await world()).radii.every(radius=>radius>9),'Floating never displays a detached notch');
+      return {mon:monitor.name,bar,outputs};
+    } finally { await fold(); await main.invoke('settings_set',{settings:previous}); }
+  });
+  await check('Taskbar click stays open when lifting the panel away from the cursor', async () => {
+    const previous = await main.invoke('settings_get');
+    const monitor = (await main.invoke('monitors_list')).find(item => item.taskbar?.edge === 'bottom');
+    if (!monitor) return {skipped:true,reason:'Requires a bottom Windows taskbar'};
+    const state = `import('/assets/runtime-debug.js').then(({ot}) => {
+      const {expanded,hovered,enteredSinceOpen}=ot.getState();
+      return {expanded,hovered,enteredSinceOpen};
+    })`;
+    const pillRect = `(() => {
+      const {x,y,width,height,bottom}=document.querySelector('[data-island]').getBoundingClientRect();
+      return {x,y,width,height,bottom};
+    })()`;
+    const emit = (event,payload) => main.invoke('plugin:event|emit',{event,payload});
+    const fold = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      ot.getState().close(); ot.setState({palette:false,peek:null,pinned:false,tab:'home'});
+    })`);
+    const openFromTaskbar = async () => {
+      const box = await main.evaluate(pillRect);
+      await emit('hover',true);
+      await waitFor(main,`${state}.then(value=>value.hovered)`,'Pointer on the folded pill');
+      for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+        await main.command('Input.dispatchMouseEvent',{type,button:'left',buttons,
+          x:box.x+box.width/2,y:box.y+box.height/2,clickCount:1});
+      await waitFor(main,`${pillRect}.bottom < ${box.bottom-7}`,'Panel lifts above the original click');
+      await emit('hover',false);
+      await pause(390);
+      assert((await main.evaluate(state)).expanded,'The stationary cursor at the taskbar leaves the raised panel open');
+    };
+    try {
+      await fold();
+      const lane=monitor.taskbar.lanes[0];
+      await main.invoke('settings_set',{settings:{monitor:monitor.name,style:'notch',positionMode:'bottom',
+        positionX:lane?(lane[0]+lane[1])/2:.19,positionY:1,positionFlush:true,scale:135,notchBar:false,
+        autoHide:false,through:false,openOnHover:false,collapseDelayMs:120,allMonitors:false,monitorFollowCursor:false}});
+      await waitFor(main,`window.__TAURI_INTERNALS__.invoke('island_layout').then(layout=>layout?.clearance>0)`,'Taskbar clearance');
+      await pause(650);
+      await openFromTaskbar();
+      await emit('outside-click',null);
+      await waitFor(main,`${state}.then(value=>!value.expanded)`,'A separate outside click dismisses the panel');
+      await pause(650);
+      await openFromTaskbar();
+      await emit('hover',true);
+      await waitFor(main,`${state}.then(value=>value.enteredSinceOpen)`,'Pointer now enters the expanded panel');
+      await emit('hover',false);
+      await waitFor(main,`${state}.then(value=>!value.expanded)`,'Normal hover collapse resumes after an actual entry');
+      return {scale:135,enteredAndLeft:true,outsideClick:true};
+    } finally { await fold(); await main.invoke('settings_set',{settings:previous}); }
+  });
+  await check('Placed compact events keep their footprint and open details on demand', async () => {
+    const previous = await main.invoke('settings_get');
+    const measure = `(() => {
+      const pill=document.querySelector('[data-island]'), box=pill.getBoundingClientRect();
+      const peek=pill.querySelector('[data-compact-peek]');
+      return {x:box.x,y:box.y,w:box.width,h:box.height,kind:peek?.dataset.compactPeek,notice:peek?.innerText};
+    })()`;
+    const fixtures = [
+      {kind:'layout',code:'EN'}, {kind:'volume',level:.72,muted:false},
+      {kind:'copied',clip:{kind:'image',width:40,height:35,thumb:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E'}},
+      {kind:'done',compactLabel:'Through',compactDetail:'Alt+Space',label:'Clicks go through the island · back: Alt+Space'},
+      {kind:'notification',note:{app:'Calendar',title:'Meeting: a long notification stays inside the pill',body:'With two lines'}},
+      {kind:'timer',timer:{label:'Long kitchen timer'},label:'Long kitchen timer'},
+      {kind:'download',file:{name:'A very long download name.zip',size:789,title:'Downloaded',path:'C:\\Downloads\\test-fixture.zip'}},
+    ];
+    const clear = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      ot.getState().close(); ot.setState({palette:false,peek:null,queue:[],pinned:false});
+    })`);
+    const samples = [];
+    let fixtureId = 100;
+    try {
+      await clear();
+      for (const [mode,x,y] of [['left',0,.42],['right',1,.64],['floating',.7,.64]]) {
+        await main.invoke('settings_set',{settings:{positionMode:mode,positionX:x,positionY:y,positionFlush:false,
+          scale:100,character:'legs',liquidWith:true,style:'capsule',moduleMedia:false,garland:'wave',snow:'on',
+          snowCap:true,autoHide:false,through:false,reducedMotion:'reduce'}});
+        await waitFor(main,`document.querySelector('[data-island-layout]')?.dataset.islandLayout === '${mode}'`,'Compact placement');
+        await pause(380);
+        const idle = await main.evaluate(measure);
+        for (const peek of fixtures) {
+          await main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => ot.setState({peek:${JSON.stringify({...peek,id:fixtureId++})}}))`);
+          try {
+            await waitFor(main,`${measure}.kind === '${peek.kind}'`, 'Compact '+peek.kind);
+          } catch(error) {
+            const state = await main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+              const state=ot.getState();return {kind:state.peek?.kind, expanded:state.expanded,palette:state.palette};
+            })`);
+            assert.fail(error.message + ' · ' + JSON.stringify({mode,state,measured:await main.evaluate(measure)}));
+          }
+          await pause(100);
+          const live=await main.evaluate(measure);
+          assert(Math.abs(live.w-idle.w)<=1 && Math.abs(live.h-idle.h)<=1,JSON.stringify({mode,peek:peek.kind,idle,live}));
+          assert(live.notice?.trim(),'The preview provides a readable label');
+        }
+        const {x:px,y:py,w,h}=await main.evaluate(measure);
+        for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+          await main.command('Input.dispatchMouseEvent',{type,button:'left',buttons,x:px+w/2,y:py+h/2,clickCount:1});
+        await waitFor(main,`${measure}.w > ${idle.w+80}`, 'Deliberate click opens the full card');
+        samples.push({mode,idle});
+        await clear();
+      }
+      return samples;
+    } finally { await clear(); await main.invoke('settings_set',{settings:previous}); }
+  });
+  await check('Side and lower spectrum carry the garland and snow along the live contour', async () => {
+    const prior = await main.invoke('settings_get');
+    const restore = await main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      const s=ot.getState(); return {media:s.media,mediaLive:s.mediaLive,level:s.level,bands:s.bands,bandsAt:s.bandsAt};
+    })`);
+    const paint = (direction, strong) => main.evaluate(`(async () => {
+      const {ot} = await import('/assets/runtime-debug.js');
+      const playing = {key:'qa-spectrum',app:'Fixture',title:'Look Alive — Live Session',artist:'Rae Sremmurd',playing:true,durationMs:180000,positionMs:15000};
+      const began = performance.now();
+      return new Promise(resolve => {
+        const tick = now => {
+          ot.setState({media:playing,mediaLive:true,level:${strong ? '.85' : '0'},bandsAt:now,
+            bands:Array.from({length:24},(_,i)=>${strong ? 'i % 5 === 0 ? .18 : .92' : '0'})});
+          if(now - began < 950) return requestAnimationFrame(tick);
+          const pill = document.querySelector('[data-island]');
+          const canvas = pill.querySelector('[data-garland]');
+          const body = pill.querySelector('[data-character="liquid"] path');
+          const ratio = canvas.width / parseFloat(canvas.style.width);
+          const padX = -parseFloat(canvas.style.left), padY = -parseFloat(canvas.style.top) + 7;
+          const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+          let distance=-100;
+          const coverage={left:0,right:0,top:0,bottom:0}, w=pill.offsetWidth,h=pill.offsetHeight;
+          for(let y=0;y<canvas.height;y++) for(let x=0;x<canvas.width;x++) {
+            const i = (y*canvas.width+x)*4;
+            if(pixels[i+3]<=25 || Math.max(pixels[i],pixels[i+1],pixels[i+2])-Math.min(pixels[i],pixels[i+1],pixels[i+2])<=33) continue;
+            const px=x/ratio-padX,py=y/ratio-padY;
+            if(px<w*.23&&py>h*.18&&py<h*.82) coverage.left++;
+            if(px>w*.77&&py>h*.18&&py<h*.82) coverage.right++;
+            if(py<h*.22&&px>w*.15&&px<w*.85) coverage.top++;
+            if(py>h*.78&&px>w*.15&&px<w*.85) coverage.bottom++;
+            if (${direction === 'up' ? 'px > w*.18 && px < w*.82' : 'py > h*.18 && py < h*.82'}) {
+              distance = Math.max(distance, ${direction === 'up' ? '-py' : direction === 'left' ? '-px' : 'px-w'});
+            }
+          }
+          const cap=pill.querySelector('[data-snow-cap]'), box=cap?.getBBox();
+          const continuousBase=!!cap && Array.from({length:31},(_,i)=>
+            cap.isPointInFill(new DOMPoint(w*(.18+.64*i/30),8.5))).every(Boolean);
+          resolve({height:body.getBBox().height,distance,coverage,snow:cap?.getAttribute('d'),
+            continuousBase,snowBox:box?{top:box.y,bottom:box.y+box.height}:null});
+        };
+        requestAnimationFrame(tick);
+      });
+    })()`);
+    try {
+      await main.invoke('settings_set',{settings:{character:'liquid',characterMusic:'liquid',liquidSpectrum:true,
+        moduleMedia:true,mediaPill:'normal',style:'capsule',autoHide:false,openOnHover:false,
+        snow:'on',snowFall:false,snowCap:true,garland:'wave',reducedMotion:'full',scale:100}});
+      await main.evaluate(`(async()=>{const {ot}=await import('/assets/runtime-debug.js');ot.getState().close();
+        ot.setState({peek:null,palette:false,pinned:false});window.dispatchEvent(new MouseEvent('mousemove',{clientX:-2000,clientY:-2000}));})()`);
+      const result=[];
+      for(const [name,positionMode,positionX,positionY,direction] of [
+        ['left','left',0,.55,'right'], ['bottom','bottom',.55,1,'up'], ['bottom-preset','bottom',-1,-1,'up'],
+      ]){
+        await main.invoke('settings_set',{settings:{positionMode,positionX,positionY}});
+        await waitFor(main,`document.querySelector('[data-island-layout]')?.dataset.opens === '${direction}'`,positionMode+' music placement');
+        await paint(direction,false);
+        const quiet=await paint(direction,false), active=await paint(direction,true);
+        const minTravel = direction === 'up' ? 7 : 4;
+        assert(active.height>quiet.height+minTravel, `${name} spectrum actually moved: ${active.height} / ${quiet.height}`);
+        assert(active.distance>quiet.distance+3, `${name} lamps reach the peaks: ${active.distance} / ${quiet.distance}`);
+        assert(Object.values(quiet.coverage).every(value=>value>0), name+' has lamps around the full outline');
+        assert(quiet.snow && active.snow, name+' has a snow crown');
+        if(direction==='up') {
+          assert.notEqual(active.snow,quiet.snow,name+' lifts the crown with the music');
+          const waveTravel=active.height-quiet.height;
+          const snowTravel=quiet.snowBox.top-active.snowBox.top;
+          assert(Math.abs(snowTravel-waveTravel)<=3 && active.snowBox.bottom<=quiet.snowBox.bottom+5,
+            JSON.stringify({name,quiet:quiet.snowBox,active:active.snowBox}));
+          assert(active.continuousBase,name+' has snow across the whole base below the peaks');
+        } else {
+          assert.equal(quiet.snow,active.snow,name+' keeps the cap fitted to the top corners');
+          assert(active.snowBox.bottom<23 && active.height-quiet.height<22,JSON.stringify({name,quiet,active}));
+        }
+        const shot=await main.command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(directory,`placement-spectrum-${name}.png`),Buffer.from(shot.data,'base64'));
+        result.push({name,quiet:{height:quiet.height,distance:quiet.distance,coverage:quiet.coverage,snow:quiet.snowBox},
+          active:{height:active.height,distance:active.distance,coverage:active.coverage,snow:active.snowBox}});
+      }
+      await main.invoke('settings_set',{settings:{positionMode:'right',positionX:1,positionY:.45,mediaPill:'title'}});
+      await waitFor(main,`document.querySelector('[data-island-layout]')?.dataset.opens === 'left'`,'Right side music');
+      await paint('left',true);
+      const track = await main.evaluate(`(() => {
+        const pill = document.querySelector('[data-island]'), bounds = pill.getBoundingClientRect();
+        const art = pill.querySelector('.wi-side-track-art')?.getBoundingClientRect();
+        const text = pill.querySelector('.wi-side-track-label'), r = text?.getBoundingClientRect();
+        return { w:bounds.width,h:bounds.height,caption:text?.textContent,
+          fits:!!r&&r.left>=bounds.left+2&&r.right<=bounds.right-2,
+          centered:!!art&&Math.abs((art.left+art.right-bounds.left-bounds.right)/2)<1,
+          highlight:!!pill.querySelector('[data-side-spectrum]')?.getAttribute('d') };
+      })()`);
+      assert(track.w<=55 && track.h>100 && track.fits && track.centered && track.highlight, JSON.stringify(track));
+      assert(track.caption.includes('Look Alive') && track.caption.includes('Rae Sremmurd'));
+      const shot=await main.command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(directory,'placement-side-track.png'),Buffer.from(shot.data,'base64'));
+      result.push({name:'right-title',track});
+      return result;
+    } finally {
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState(${JSON.stringify(restore)}))`);
+      await main.invoke('settings_set',{settings:prior});
+    }
+  });
+  await check('Side track card shows full metadata inside either edge while keeping the native hitbox narrow', async () => {
+    const prior = await main.invoke('settings_get');
+    const monitor = (await main.invoke('monitors_list')).find(item => item.primary);
+    const long = { trackId:'side-track-long', title:'Огни большого города — специальная концертная версия',
+      artist:'Оркестр северного ветра и хор вечерних улиц', duration:200000, progress:1000, isPlaying:true };
+    let frame = long, timer;
+    const publish = async () => {
+      const res = await fetch('http://127.0.0.1:'+musicPort+'/track',{ method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify(frame) });
+      assert(res.ok, 'The isolated music bridge accepted the track');
+    };
+    const preview = `document.querySelector('[data-side-track-preview][data-preview-width]')`;
+    const dimensions = `(() => {
+      const owner = document.querySelector('[data-island]');
+      const card = `+preview+`;
+      const box = el => el?.getBoundingClientRect().toJSON() ?? null;
+      const r = box(card);
+      return {
+        pill:box(owner), card:r, title:card?.querySelector('[data-side-track-title]')?.textContent,
+        artist:card?.querySelector('[data-side-track-artist]')?.textContent,
+        lyric:card?.querySelector('[data-side-track-lyric]')?.textContent,
+        compact:Array.from(owner.querySelectorAll('.wi-side-track-label [data-fits]'), line=>line.textContent),
+        fits:!!card && card.scrollHeight<=card.clientHeight+1 && card.scrollWidth<=card.clientWidth+1,
+        passesClicks:!!r && !document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('[data-side-track-preview]'),
+        viewport:{width:innerWidth,height:innerHeight},
+      };
+    })()`;
+    const fold = () => main.evaluate("import('/assets/runtime-debug.js').then(({ot})=>{ot.getState().close();ot.setState({peek:null,palette:false,pinned:false,tab:'home'});})");
+    const artPoint = () => main.evaluate(`(() => {
+      const r = document.querySelector('[data-island] .wi-side-track-art').getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    const move = coords => main.command('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',...coords});
+    const leave = async () => {
+      await move(await main.evaluate('({x:innerWidth/2,y:3})'));
+      await main.invoke('plugin:event|emit',{event:'hover',payload:false});
+      await waitFor(main,'!'+preview,'Track card dismisses on pointer exit');
+    };
+    const hoverArtwork = async () => {
+      await move(await artPoint());
+      await main.invoke('plugin:event|emit',{event:'hover',payload:true});
+      await waitFor(main,'!!'+preview,'Track card displays on artwork hover');
+      await pause(220);
+    };
+    const expanded = `import('/assets/runtime-debug.js').then(({ot})=>ot.getState().expanded)`;
+    try {
+      await main.invoke('settings_set',{settings:{monitor:monitor.name,allMonitors:false,monitorFollowCursor:false,
+        moduleMedia:true,autoHide:false,through:false,reducedMotion:'full',mediaPill:'title',lyrics:false,
+        snow:'on',snowCap:true,garland:'wave',showClock:true,character:'liquid',characterMusic:'liquid',hoverDelayMs:150}});
+      await publish(); await main.invoke('media_pick',{id:'ru.yandex.desktop.music.mod.connector'});
+      timer=setInterval(()=>void publish().catch(()=>{}),260);
+      const samples = [];
+      for (const [side,y,scale,theme,style,openOnHover] of [
+        ['right',.035,125,'dark','notch',true], ['left',.97,100,'light','capsule',false],
+      ]) {
+        await fold();
+        await main.invoke('settings_set',{settings:{positionMode:side,positionX:side==='right'?1:0,
+          positionY:y,positionFlush:style==='notch',scale,theme,style,openOnHover}});
+        await waitFor(main,`document.querySelector('[data-island-layout]')?.dataset.islandLayout === `+JSON.stringify(side)+
+          ` && document.querySelector('.wi-side-track-art')?.tabIndex === 0 &&
+            document.querySelector('.wi-side-track-art')?.getAttribute('aria-label')?.includes(`+
+            JSON.stringify(long.title)+')','Track artwork on '+side);
+        await leave();
+        await pause(760);
+        const before = await main.evaluate(dimensions), beforeNative = await main.invoke('window_diagnostics');
+        assert.deepEqual(before.compact,[],'Long captions are hidden on the rail');
+        assert(before.pill.width<=55,'Folded rail is compact');
+        assert.equal(before.card,null);
+        await hoverArtwork();
+        const open = await main.evaluate(dimensions), native = await main.invoke('window_diagnostics');
+        assert.equal(open.title,long.title);
+        assert.equal(open.artist,long.artist);
+        assert(open.fits && open.passesClicks,JSON.stringify(open));
+        assert(side==='right' ? open.card.right<open.pill.left : open.card.left>open.pill.right,'Metadata opens inward');
+        assert(open.card.left>=0 && open.card.top>=0 && open.card.right<=open.viewport.width && open.card.bottom<=open.viewport.height);
+        assert(Math.abs(open.pill.width-before.pill.width)<=1 && Math.abs(open.pill.height-before.pill.height)<=1);
+        assert.deepEqual(native.bounds,beforeNative.bounds,'Native hitbox is the pill alone');
+        assert.deepEqual(native.visualBounds,beforeNative.visualBounds,'The mirror crop stays at the compact pill');
+        const f=native.pageFactor, [l,t,r,b]=native.clipBounds;
+        assert(l<=open.card.left*f+2 && r>=open.card.right*f-2 && t<=open.card.top*f+2 && b>=open.card.bottom*f-2,
+          'Native clip contains the card '+JSON.stringify({clip:native.clipBounds,card:open.card,f}));
+        assert.equal(await main.evaluate(expanded),false,'Artwork hover previews metadata');
+        const shot=await main.command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(directory,'side-track-card-'+side+'.png'),Buffer.from(shot.data,'base64'));
+        await main.command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await waitFor(main,'!'+preview,'Escape dismisses the track card');
+        await pause(250);
+        assert.equal(await main.evaluate(expanded),false,'Escape leaves the rail folded');
+        await leave();
+        samples.push({side,scale,open,nativeClip:native.clipBounds});
+      }
+      frame={...long,trackId:'side-track-short',title:'Сон',artist:'МЫ'}; await publish();
+      await waitFor(main,`document.querySelector('.wi-side-track-label span[data-fits]')?.textContent === 'Сон' &&
+        document.querySelector('.wi-side-track-label small[data-fits]')?.textContent === 'МЫ'`,'Short track and artist fit the rail');
+      await main.invoke('settings_set',{settings:{mediaPill:'lyrics',lyrics:true}});
+      frame={...long,trackId:'side-track-lyrics'}; await publish();
+      await waitFor(main,`!!document.querySelector('[data-media-pill=lyrics] .wi-side-track-art')`,'Lyrics mode on the rail');
+      await leave();
+      await hoverArtwork();
+      await waitFor(main,`document.querySelector('[data-side-track-lyric]')?.textContent === 'Первая строка'`,'Current line in the track card');
+      const lyrics = await main.evaluate(dimensions);
+      assert(lyrics.fits && lyrics.title===long.title && lyrics.artist===long.artist,JSON.stringify(lyrics));
+      const coords=await artPoint();
+      for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]]){
+        await main.command('Input.dispatchMouseEvent',{type,button:'left',buttons,clickCount:1,...coords});
+      }
+      await waitFor(main,expanded,'Click on artwork expands the pill');
+      await waitFor(main,'!'+preview,'The card closes when the full pill opens');
+      return {samples,lyrics:lyrics.lyric,shortCaption:true};
+    } finally {
+      clearInterval(timer);
+      await fold();
+      await leave().catch(()=>{});
+      await main.invoke('media_pick',{id:null});
+      await main.invoke('settings_set',{settings:prior});
+    }
+  });
+  await check('Attached legs stay connected to the liquid during tab size changes', async () => {
+    const previous = await main.invoke('settings_get');
+    const monitor = (await main.invoke('monitors_list')).find(item=>item.primary);
+    const inspect = `(() => {
+      const pill=document.querySelector('[data-island]');
+      const body=pill.querySelector('svg[data-character="liquid"] > path');
+      const roots=[...pill.querySelectorAll('svg[data-attached-character][data-character="legs"] path[stroke-width="4.5"]')];
+      if(!body || roots.length!==2 || roots.some(leg=>!leg.getAttribute('d')))return null;
+      const local=body.getScreenCTM().inverse();
+      return {height:pill.getBoundingClientRect().height,gaps:roots.map(leg=>{
+        const pt=leg.getPointAtLength(0).matrixTransform(leg.getScreenCTM());
+        for(let step=0;step<=12;step++) {
+          if(body.isPointInFill(new DOMPoint(pt.x,pt.y-step).matrixTransform(local)))return step;
+        }
+        return 13;
+      })};
+    })()`;
+    const fold = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
+      ot.getState().close(); ot.setState({palette:false,peek:null,pinned:false,tab:'home'});
+    })`);
+    try {
+      await fold();
+      await main.invoke('settings_set',{settings:{monitor:monitor.name,style:'notch',positionMode:'top',
+        positionX:.5,positionY:0,positionFlush:true,scale:135,autoHide:false,through:false,
+        character:'legs',characterMusic:'legs',liquidWith:true,moduleMedia:false,reducedMotion:'full'}});
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.getState().open('click','controls'))`);
+      await waitFor(main,`!!${inspect}`,'Attached legs and liquid outline are rendered');
+      await pause(600);
+      const sizes=[];
+      for(const tab of ['calendar','controls','chat','clipboard','calendar','home','controls']){
+        const frames=await main.evaluate(`(async()=>{
+          const {ot}=await import('/assets/runtime-debug.js');
+          ot.getState().setTab(${JSON.stringify(tab)});
+          const start=performance.now();
+          const frames=[];
+          return new Promise(resolve=>{
+            const paint=now=>{
+              const frame=${inspect};
+              if(frame)frames.push(frame);
+              if(now-start<400)requestAnimationFrame(paint);
+              else resolve(frames);
+            };
+            requestAnimationFrame(paint);
+          });
+        })()`);
+        const gaps=frames.flatMap(frame=>frame.gaps).sort((a,b)=>a-b);
+        assert(frames.length>=10,tab+' has rendered transition frames');
+        assert(gaps[Math.floor(gaps.length*.95)]<=2,tab+' legs retain contact through the spring: '+JSON.stringify(gaps.slice(-10)));
+        sizes.push({tab,frames:frames.length,first:frames[0].height,last:frames.at(-1).height,maxGap:gaps.at(-1)});
+      }
+      assert(sizes.some(({first,last})=>Math.abs(first-last)>30),'The sampled tabs exercised both shell sizes');
+      return sizes;
+    } finally { await fold(); await main.invoke('settings_set',{settings:previous}); }
+  });
   await check('Island motion samples opening, tabs and folding with winter effects', async () => {
     const prior=await main.invoke('settings_get');
     const observeOnly=process.env.WOODS_QA_MOTION_OBSERVE==='1';
     const monitor=(await main.invoke('monitors_list')).find(item=>item.primary);
     const common={monitor:monitor.name,monitorFollowCursor:false,allMonitors:false,autoHide:false,
       offsetX:0,scale:100,snow:'on',garland:'wave',reducedMotion:'full',character:'liquid',
-      moduleMedia:false,openOnHover:false,underTaskbar:false};
+      moduleMedia:false,openOnHover:false,underTaskbar:false,snowCap:true,snowFall:true,
+      positionFlush:true,notchBar:false};
     const reset=()=>main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({
       expanded:false,palette:false,tab:'home',peek:null,queue:[],pinned:false,tall:false,holdOpen:false,chatService:'island'
     }))`);
     const settle=async ()=>{
       const d=await main.invoke('window_diagnostics');
+      const placed=await main.invoke('island_layout');
       assert(d.bounds);
       const layout=await main.evaluate(`(()=>{const node=document.querySelector('[data-island-layout]');
         return {viewport:innerHeight,height:node.getBoundingClientRect().height,
           baseHeight:document.documentElement.dataset.layoutViewportHeight,mode:node.dataset.islandLayout};
       })()`);
-      return {top:d.top+d.bounds[1],bottom:d.top+d.bounds[3],height:d.bounds[3]-d.bounds[1],y:d.top,
-        nativeHeight:d.height,baseCanvas:d.baseCanvas,overscan:d.canvasOverscan,layout};
+      return {top:d.top+d.bounds[1],bottom:d.top+d.bounds[3],right:d.left+d.bounds[2],height:d.bounds[3]-d.bounds[1],y:d.top,
+        clearance:(placed?.clearance??0)*d.pageFactor,nativeHeight:d.height,baseCanvas:d.baseCanvas,overscan:d.canvasOverscan,layout};
     };
     const sample=action=>main.evaluate(`(async()=>{
       const {ot}=await import('/assets/runtime-debug.js');
@@ -3280,11 +4022,13 @@ async function quit(client) {
         const record=now=>{
           const pill=document.querySelector('[data-island]');
           const r=pill.getBoundingClientRect();
-          frames.push({t:now,w:r.width,h:r.height,top:r.top,bottom:r.bottom});
+          frames.push({t:now,w:r.width,h:r.height,top:r.top,bottom:r.bottom,viewport:innerHeight,expanded:ot.getState().expanded});
           if(frames.length===1){
-            if(action==='open')ot.getState().open('click','home');
+            if(action==='open')pill.click();
             else if(action==='close')ot.getState().close();
             else ot.setState({tab:action});
+            if(action==='chat' || action==='controls')
+              void window.__TAURI_INTERNALS__.invoke('island_tall',{on:action==='chat'});
           }
           if(now-start<750)requestAnimationFrame(record);else resolve(frames);
         };
@@ -3298,33 +4042,65 @@ async function quit(client) {
         worstMs:round(gaps.at(-1)),gapsOver50Ms:gaps.filter(n=>n>50).length,
         firstHeight:round(frames[0].h),finalHeight:round(frames.at(-1).h)};
     };
+    const crown=()=>main.evaluate(`(() => {
+      const pill=document.querySelector('[data-island]');
+      const bounds=pill.getBoundingClientRect(),cap=pill.querySelector('[data-snow-cap]')?.getBBox();
+      if(!cap)return null;
+      return {wallGap:bounds.width-cap.x-cap.width,span:cap.width/bounds.width,y:cap.y};
+    })()`);
+    const assertRightNotchSnow=async ()=>{
+      const cap=await crown();
+      assert(cap && Math.abs(cap.wallGap)<=1.5 && cap.span>.83 && cap.y<-7,JSON.stringify({cap}));
+      return cap;
+    };
     const modes=[];
     try{
       await reset();
-      for(const positionMode of ['top','bottom'])for(const style of ['capsule','notch']){
-        await main.invoke('settings_set',{settings:{...common,positionMode,style}});
+      for(const positionMode of ['top','right','bottom'])for(const style of ['capsule','notch']){
+        const right=positionMode==='right';
+        const positionX = right ? 1 : .5;
+        const positionY = right ? .5 : positionMode === 'bottom' ? 1 : 0;
+        await main.invoke('settings_set',{settings:{...common,positionMode,style,positionX,positionY,scale:right?125:100}});
         await pause(850);
-        const before=await settle();
+        const before=await settle(), pinnedSnow=right && style==='notch';
+        const foldedSnow=pinnedSnow && await assertRightNotchSnow();
         await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-compact.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         const transitions={};
         for(const action of ['open','clipboard','calendar','notes','chat','controls','close']){
           const frames=await sample(action);
+          const geometry=await settle();
           if(!observeOnly){
-            assert(frames.length>=12,`${positionMode}/${style}/${action} cannot sustain frame callbacks`);
-            if(action==='open')assert(frames.at(-1).h>frames[0].h+100,`${positionMode}/${style} failed to expand`);
-            if(action==='close')assert(frames.at(-1).h<frames[0].h-100,`${positionMode}/${style} failed to fold`);
+            const label=`${positionMode}/${style}/${action}`;
+            const first=frames[0],last=frames.at(-1);
+            assert(frames.length>=12,label+' sustained frame callbacks');
+            assert(frames.every(frame=>frame.viewport===first.viewport),label+' keeps the live viewport fixed');
+            assert.deepEqual(geometry.baseCanvas,before.baseCanvas,label+' keeps the native window fixed');
+            if(action==='open')assert(last.h>first.h+90,label+' expands');
+            if(action==='close')assert(last.h<first.h-90,label+' folds');
+            assert(frames.slice(2).every(frame=>frame.expanded===(action!=='close')),label+' stays in the requested state');
+            if(right && action!=='open' && action!=='close'){
+              assert(frames.every(frame=>Math.abs(frame.top-first.top)<=1.5),label+' keeps the header at the same height');
+            }
+            if(positionMode==='bottom'){
+              assert(frames.slice(1).every((frame,i)=>Math.abs(frame.bottom-frames[i].bottom)<=
+                Math.max(10,(frame.t-frames[i].t)*.45)),label+' has a continuous lift');
+            }
           }
-          transitions[action]={...summarize(frames),geometry:await settle()};
-          if(action==='open') await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-expanded.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+          transitions[action]={...summarize(frames),geometry};
+          if(action==='open') {
+            if(pinnedSnow) transitions[action].snow=await assertRightNotchSnow();
+            await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-expanded.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+          }
         }
         const after=await settle();
-        const edge=positionMode==='bottom'?'bottom':'top';
+        const edge=right?'right':positionMode==='bottom'?'bottom':'top';
         const returnDelta=after[edge]-before[edge];
         const expansionDelta=transitions.open.geometry[edge]-before[edge];
-        modes.push({positionMode,style,before,after,edge,returnDelta,expansionDelta,transitions});
+        modes.push({positionMode,style,before,after,edge,returnDelta,expansionDelta,foldedSnow,transitions});
         if(!observeOnly){
           assert(Math.abs(returnDelta)<=2,JSON.stringify(modes.at(-1)));
-          assert(Math.abs(expansionDelta)<=2,JSON.stringify(modes.at(-1)));
+          const projectedClearance=(edge==='top'?1:-1)*before.clearance;
+          assert(Math.abs(expansionDelta-projectedClearance)<=2,JSON.stringify(modes.at(-1)));
           assert(await main.evaluate('!!document.querySelector("[data-holiday-effects]")'));
         }
       }

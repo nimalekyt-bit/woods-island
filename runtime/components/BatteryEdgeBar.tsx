@@ -4,10 +4,12 @@ export function BatteryEdgeBar({
   enabled,
   height = 2,
   battery,
+  edge = 'top',
 }: {
   enabled: boolean;
   height?: number;
   battery: { percent?: number; plugged?: boolean; charging?: boolean } | null;
+  edge?: 'top' | 'bottom' | 'left' | 'right';
 }) {
   if (!enabled || !battery || typeof battery.percent !== 'number') return null;
   const pct = Math.max(0, Math.min(100, battery.percent));
@@ -21,21 +23,24 @@ export function BatteryEdgeBar({
           ? '#ff9f0a'
           : '#8ea2ff';
 
+  const vertical = edge === 'left' || edge === 'right';
   return (
     <div
       data-battery-edge-bar
       aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 overflow-hidden"
-      style={{ height: h, borderTopLeftRadius: 'inherit', borderTopRightRadius: 'inherit' }}
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+      style={{ borderRadius: 'inherit' }}
     >
       <div
-        className={battery.charging ? 'animate-pulse' : ''}
+        className={`absolute ${battery.charging ? 'animate-pulse' : ''}`}
         style={{
-          width: `${pct}%`,
-          height: '100%',
+          [edge]: 0,
+          [vertical ? 'top' : 'left']: 0,
+          width: vertical ? h : `${pct}%`,
+          height: vertical ? `${pct}%` : h,
           backgroundColor: color,
           boxShadow: `0 0 8px ${color}aa`,
-          transition: 'width 400ms ease, background-color 300ms ease',
+          transition: `${vertical ? 'height' : 'width'} 400ms ease, background-color 300ms ease`,
         }}
       />
     </div>

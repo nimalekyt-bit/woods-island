@@ -1,6 +1,6 @@
 [package]
 name = "woods-island"
-version = "1.4.5"
+version = "1.4.6"
 default-run = "woods-island"
 description = "Dynamic Island HUD for Windows (Woods Personal Corp)"
 authors = ["Nikita Kuznetsov (Woods)"]
@@ -62,6 +62,7 @@ windows = { version = "0.58", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Shell",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Accessibility",
     "Win32_NetworkManagement_WiFi",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_IpHelper",

@@ -6,6 +6,7 @@
 //! During interaction the secondary windows hold the last genuine compact WebView frame.
 
 use std::collections::HashMap;
+use crate::placement::{self, Edge, Placement};
 use std::time::{Duration, Instant};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -18,9 +19,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
     DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, HBRUSH, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
+use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::MARGINS;
@@ -53,9 +52,12 @@ pub struct MirrorState {
     pub source_hwnd: isize,
     pub source_scale: f64,
     pub source_visual: Option<(i32, i32, i32, i32)>,
+    pub source_hit: Option<(i32, i32, i32, i32)>,
     pub source_height: i32,
     pub source_layout_height: i32,
     pub anchor: String,
+    pub(crate) placement: Option<Placement>,
+    pub(crate) flush: bool,
     pub offset_x: i32,
     pub under_taskbar: bool,
     pub capture_visible: bool,
@@ -73,9 +75,12 @@ impl Default for MirrorState {
             source_hwnd: 0,
             source_scale: 1.0,
             source_visual: None,
+            source_hit: None,
             source_height: 0,
             source_layout_height: 0,
             anchor: "top".into(),
+            placement: None,
+            flush: false,
             offset_x: 0,
             under_taskbar: true,
             capture_visible: false,
@@ -91,6 +96,47 @@ impl Default for MirrorState {
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static DESIRED: std::sync::LazyLock<Mutex<MirrorState>> =
     std::sync::LazyLock::new(|| Mutex::new(MirrorState::default()));
+static PLACED_HITS: std::sync::LazyLock<Mutex<HashMap<String, RECT>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn cursor_on_placed_mirror(name: &str, x: i32, y: i32) -> bool {
+    PLACED_HITS.lock().unwrap().get(name)
+        .is_some_and(|area| (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y))
+}
+
+fn placed_mirror(
+    screen: &placement::Screen, position: Placement, flush: bool, scale: f64, ratio: f64,
+    visual: (i32, i32, i32, i32), hit: (i32, i32, i32, i32),
+) -> Option<((i32, i32, i32, i32), RECT)> {
+    let px = |v: i32| (f64::from(v) * ratio).round() as i32;
+    let (w, h) = (px(hit.2 - hit.0), px(hit.3 - hit.1));
+    let size = (f64::from(w) / scale, f64::from(h) / scale);
+    let canvas = screen.resolve(position, flush, scale);
+    let mut area = screen.work;
+    if canvas.flush {
+        match position.edge {
+            Edge::Left => area.left = screen.bounds.left,
+            Edge::Right => area.right = screen.bounds.right,
+            Edge::Top => area.top = screen.bounds.top,
+            Edge::Bottom => area.bottom = screen.bounds.bottom,
+            Edge::Floating => (),
+        }
+    }
+    if w <= 2 || h <= 2 || w > area.right - area.left || h > area.bottom - area.top {
+        return None;
+    }
+    let target = canvas.landing(size, scale, false, 18.);
+    let x = target.left.clamp(area.left, area.right - w);
+    let y = target.top.clamp(area.top, area.bottom - h);
+    let width = px(visual.2 - visual.0).clamp(1, area.right - area.left);
+    let height = px(visual.3 - visual.1).clamp(1, area.bottom - area.top);
+    let left = (x - px(hit.0 - visual.0)).clamp(area.left, area.right - width);
+    let top = (y - px(hit.1 - visual.1)).clamp(area.top, area.bottom - height);
+    let hit_left = left + px(hit.0 - visual.0);
+    let hit_top = top + px(hit.1 - visual.1);
+    Some(((left, top, width, height), RECT {
+        left: hit_left, top: hit_top, right: hit_left + w, bottom: hit_top + h,
+    }))
+}
 
 /// Computes the physical screen rectangle `(x, y, w, h)` for a mirrored pill on `target`,
 /// scaling proportionally from `source_scale` to `target.scale` and respecting anchor/offset.
@@ -153,7 +199,7 @@ struct MirrorSlot {
     rect: Option<(i32, i32, i32, i32)>,
 }
 
-struct CompactFrame { at: Instant, bounds: (i32, i32, i32, i32), layout_height: i32, scale: f64, pixels: image::RgbaImage }
+struct CompactFrame { at: Instant, bounds: (i32, i32, i32, i32), hit: (i32, i32, i32, i32), layout_height: i32, scale: f64, pixels: image::RgbaImage }
 #[derive(PartialEq)]
 struct CaptureGeometry {
     window: RECT,
@@ -250,7 +296,7 @@ pub fn request_compact_frame(app: &tauri::AppHandle, hwnd: HWND) {
                     let Ok(png) = base64::engine::general_purpose::STANDARD.decode(data) else { return; };
                     let Ok(pixels) = image::load_from_memory_with_format(&png, image::ImageFormat::Png) else { return; };
                     let Some(pixels) = geometry.crop(&pixels.into_rgba8()) else { return; };
-                    let frame = CompactFrame { at: now, bounds: geometry.visual, layout_height: geometry.layout_height, scale, pixels };
+                    let frame = CompactFrame { at: now, bounds: geometry.visual, hit: geometry.hit, layout_height: geometry.layout_height, scale, pixels };
                     let mut latest = FRAME.lock().unwrap_or_else(|e| e.into_inner());
                     if latest.as_ref().is_none_or(|old| old.at < frame.at) {
                         *latest = Some(Arc::new(frame));
@@ -347,23 +393,6 @@ unsafe extern "system" fn mirror_wnd_proc(
     }
 }
 
-unsafe fn monitor_work_area(left: i32, top: i32, width: i32, height: i32) -> (i32, i32) {
-    let pt = windows::Win32::Foundation::POINT {
-        x: left + width / 2,
-        y: top + height / 2,
-    };
-    let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if GetMonitorInfoW(hmon, &mut info).as_bool() {
-        (info.rcWork.top, info.rcWork.bottom)
-    } else {
-        (top, top + height)
-    }
-}
-
 unsafe fn create_mirror_window(
     source_hwnd: HWND,
     capture_visible: bool,
@@ -419,6 +448,7 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
         && !state.monitors.is_empty();
 
     if !show_any {
+        PLACED_HITS.lock().unwrap().clear();
         if !state.enabled || state.monitors.is_empty() {
             for (_, slot) in slots.drain() {
                 slot.destroy();
@@ -433,13 +463,20 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
 
     let source_visual = state.source_visual.unwrap();
     let remaining = state.resume_after.map(|until| until.saturating_duration_since(Instant::now())).filter(|delay| !delay.is_zero());
-    let standby = remaining.is_some() || use_standby(state.expanded, state.source_height, state.source_scale, state.zoom);
+    let vertical = matches!(state.anchor.as_str(), "left" | "right");
+    let thickness = if vertical { state.source_hit.map_or(0, |hit| hit.2 - hit.0) } else { state.source_height };
+    let standby = remaining.is_some() || if vertical {
+        state.expanded || f64::from(thickness) > 128.0 * state.source_scale * state.zoom
+    } else {
+        use_standby(state.expanded, thickness, state.source_scale, state.zoom)
+    };
     let snapshot = if standby { FRAME.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
     let (source_shape, source_height, source_scale) = snapshot.as_ref().map_or(
         (source_visual, state.source_layout_height, state.source_scale),
         |frame| (frame.bounds, frame.layout_height, frame.scale),
     );
     let src_hwnd = HWND(state.source_hwnd as _);
+    let mut placed_hits = HashMap::new();
 
     // Drop mirrors for monitors that are no longer secondary (active monitor moved or unplugged).
     let wanted_names: std::collections::HashSet<&str> =
@@ -462,14 +499,21 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
             }
             continue;
         }
-        let (work_top, work_bottom) = monitor_work_area(mon.left, mon.top, mon.width, mon.height);
-        let Some((x, y, dst_w, dst_h)) = compute_mirror_rect(
+        let screen = placement::Screen::from_bounds(mon.left, mon.top, mon.width, mon.height, mon.scale);
+        let area = screen.work;
+        let mut placed_hit = None;
+        let destination = if let Some(placement) = state.placement {
+            let hit = snapshot.as_ref().map(|frame| frame.hit).or(state.source_hit);
+            let ratio = (mon.scale / source_scale.max(0.2)).clamp(0.5, 2.5);
+            hit.and_then(|hit| placed_mirror(&screen, placement, state.flush, mon.scale * state.zoom, ratio, source_shape, hit))
+                .map(|(rect, hit)| { placed_hit = Some(hit); rect })
+        } else { compute_mirror_rect(
             mon.left,
             mon.top,
             mon.width,
             mon.height,
-            work_top,
-            work_bottom,
+            area.top,
+            area.bottom,
             mon.scale,
             source_shape,
             source_height,
@@ -477,7 +521,8 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
             &state.anchor,
             state.offset_x,
             state.under_taskbar,
-        ) else {
+        ) };
+        let Some((x, y, dst_w, dst_h)) = destination else {
             if let Some(slot) = slots.get(&mon.name) {
                 slot.hide();
             }
@@ -521,6 +566,7 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
         if standby {
             if snapshot.as_ref().is_some_and(|frame| show_frozen(slot, frame, next_rect)) {
                 let _ = ShowWindow(slot.hwnd, SW_HIDE);
+                if let Some(hit) = placed_hit { placed_hits.insert(mon.name.clone(), hit); }
             } else { slot.hide(); }
             continue;
         }
@@ -553,8 +599,10 @@ unsafe fn apply_state(slots: &mut HashMap<String, MirrorSlot>, state: &MirrorSta
             fSourceClientAreaOnly: BOOL(1),
         };
         let _ = DwmUpdateThumbnailProperties(slot.thumb, &props);
+        if let Some(hit) = placed_hit { placed_hits.insert(mon.name.clone(), hit); }
         if !slot.frozen.0.is_null() { let _ = ShowWindow(slot.frozen, SW_HIDE); }
     }
+    *PLACED_HITS.lock().unwrap() = placed_hits;
 }
 
 fn wake_worker() {
@@ -645,13 +693,15 @@ pub fn sync(mut next: MirrorState) {
     }
 }
 
-pub fn notify_bounds(visual: Option<(i32, i32, i32, i32)>, height: i32) {
+pub fn notify_bounds(visual: Option<(i32, i32, i32, i32)>, hit: Option<(i32, i32, i32, i32)>) {
+    let height = hit.map_or(0, |hit| hit.3 - hit.1);
     let changed = {
         let mut guard = DESIRED.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.enabled || (guard.source_visual == visual && guard.source_height == height) {
+        if !guard.enabled || (guard.source_visual == visual && guard.source_hit == hit) {
             false
         } else {
             guard.source_visual = visual;
+            guard.source_hit = hit;
             guard.source_height = height;
             true
         }

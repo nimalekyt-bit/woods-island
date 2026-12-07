@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "productId": "woods-island",
+  "version": "1.4.6",
+  "githubNotes": "# Woods Island 1.4.6\n\n- **Положение острова.** Выбирай положение в настройках или зажми остров и перетащи. Направляющие показывают края и центр. Shift + щелчок по свёрнутому острову переключает отступ от края.\n- **Раскрытие у края.** Сбоку остров становится вертикальным и раскрывается внутрь экрана. Когда остров поднимается над панелью задач, раскрытая панель скругляет все четыре угла даже в режиме «Вырез».\n- **Трек сбоку.** Наведи на обложку, чтобы прочитать название и исполнителя в карточке. В режиме «С текстом» там же видна строка песни.\n- **Зимние эффекты и движение.** Гирлянда и снежная шапка следуют за эквалайзером. Ноги персонажа держатся на контуре при смене вкладок. Отрисовка реже запрашивает размеры окна и пересоздаёт холст эффектов.\n\nДля Windows 10 и 11 x64. Если пользуешься Portable, выйди из острова через трей и распакуй новый архив в папку приложения.\n\n---\n\n- **Island placement.** Pick a position in Settings or hold the island and drag it. Guides mark the screen edges and center. Shift-click the folded island to toggle the gap.\n- **Opening at the edge.** A side island turns vertical and expands inward. The open panel rounds all four corners when it lifts above the taskbar, including in notch mode.\n- **Side track details.** Hover over the cover to read the title and artist. The lyrics mode also shows the current line in the card.\n- **Winter effects and motion.** Garland and snow follow the equalizer. The character's legs stay attached to the contour as you change tabs. Rendering makes fewer window measurements and resizes the effects canvas less often.\n\nFor Windows 10 and 11 x64. To update Portable, quit Woods Island from the tray and extract the new archive into the application folder.\n",
+  "updaterNotes": "Перетаскивание острова, боковая карточка трека и анимации у краёв экрана. / Drag the island, preview track details at the side, and open smoothly at the screen edge.",
+  "site": {
+    "seoDescription": "Woods Island {{version}} для Windows. Размести остров у любого края, прочитай название трека сбоку и настрой его внешний вид.",
+    "summary": {
+      "ru": "Остров можно перетащить к любому краю. Сбоку название трека раскрывается в отдельной карточке.",
+      "en": "Drag the island to any edge. Hover over side artwork to read the track details."
+    },
+    "groups": [
+      {
+        "id": "island-placement",
+        "icon": "appearance",
+        "title": {
+          "ru": "Положение острова",
+          "en": "Island placement"
+        },
+        "items": [
+          {
+            "ru": [
+              "Выбери положение в настройках или зажми остров и перетащи. Направляющие помогают выставить его по краю или по центру."
+            ],
+            "en": [
+              "Pick a position in Settings or hold the island and drag it. Guides help you align it with the edge or center."
+            ]
+          },
+          {
+            "ru": [
+              "У края можно выбрать капсулу или вырез. Shift + щелчок по свёрнутому острову переключает отступ."
+            ],
+            "en": [
+              "Choose a capsule or a notch at the screen edge. Shift-click the folded island to toggle the gap."
+            ]
+          },
+          {
+            "ru": [
+              "Сбоку остров становится вертикальным и раскрывается внутрь экрана. Над панелью задач раскрытый остров скругляет все углы."
+            ],
+            "en": [
+              "At the side, the island turns vertical and opens inward. Above the taskbar, the open island rounds all four corners."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "side-track",
+        "icon": "connections",
+        "title": {
+          "ru": "Музыка сбоку",
+          "en": "Music at the side"
+        },
+        "items": [
+          {
+            "ru": [
+              "Наведи на обложку, чтобы открыть карточку трека с названием и исполнителем. В режиме «С текстом» она показывает текущую строку песни."
+            ],
+            "en": [
+              "Hover over the cover for a card with the track title and artist. In the lyrics mode, the card also shows the current line."
+            ]
+          },
+          {
+            "ru": [
+              "Короткие подписи помещаются прямо на пилюле. Щелчок по обложке открывает остров."
+            ],
+            "en": [
+              "Short captions fit on the pill. Click the artwork to open the island."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "effects-and-motion",
+        "icon": "updates",
+        "title": {
+          "ru": "Контур и анимации",
+          "en": "Contour and motion"
+        },
+        "items": [
+          {
+            "ru": [
+              "Гирлянда и снег следуют за пиками эквалайзера. Снег заполняет промежутки между пиками и корпусом."
+            ],
+            "en": [
+              "The garland and snow follow the equalizer peaks. Snow fills the area between the peaks and the body."
+            ]
+          },
+          {
+            "ru": [
+              "При смене вкладок ноги персонажа следуют за контуром. Отрисовка реже запрашивает размеры окна и пересоздаёт холст эффектов."
+            ],
+            "en": [
+              "The character's legs follow the contour when you change tabs. Rendering makes fewer window measurements and resizes the effects canvas less often."
+            ]
+          }
+        ]
+      }
+    ],
+    "updateInstructions": {
+      "ru": "Обновись из приложения или запусти Setup поверх текущей установки. Для Portable закрой остров через трей и распакуй новый архив в папку приложения.",
+      "en": "Update in the app or run Setup over your current installation. For Portable, quit the island from the tray and extract the new archive into the application folder."
+    },
+    "extra": {
+      "ru": "Для Windows 10 и 11 x64.",
+      "en": "For Windows 10 and 11 x64."
+    },
+    "faqUpdate": {
+      "ru": "Открой настройки Woods Island и проверь обновления или запусти новый Setup. Настройки хранятся отдельно. Для Portable выйди через трей и распакуй новый архив.",
+      "en": "Check for updates in Woods Island Settings or run the new Setup. Preferences are stored separately. For Portable, quit from the tray and extract the new archive."
+    },
+    "history": [
+      {
+        "version": "1.4.5",
+        "summary": {
+          "ru": "{{version}} · Discord Rich Presence, −35 МБ RAM, ленивый оверлей и очистка биндов.",
+          "en": "{{version}} · Discord Rich Presence, lower RAM/CPU, lazy overlay and hotkey clear."
+        },
+        "groups": [
+          {
+            "id": "discord-rpc",
+            "icon": "connections",
+            "title": {
+              "ru": "Discord Rich Presence",
+              "en": "Discord Rich Presence"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Нативный статус в профиле Discord без токенов: музыка с HD-обложками и прогресс-баром, Pomodoro, OBS и питомец Woods Island."
+                ],
+                "en": [
+                  "Native Discord profile activity with zero tokens: live music with HD artwork and progress bar, Pomodoro, OBS and your Woods Island pet."
+                ]
+              },
+              {
+                "ru": [
+                  "Новый раздел «Discord» в Настройках с живым превью карточки, 4 пресетами, стилями (Источник / Питомец / Минимализм) и защитой в играх."
+                ],
+                "en": [
+                  "Dedicated Discord section in Settings with live profile preview, 4 presets, card styles (Source / Pet / Minimal) and fullscreen game rules."
+                ]
+              },
+              {
+                "ru": [
+                  "Бесшовное переключение треков с 3-секундным буфером — карточка в Discord не пропадает между песнями."
+                ],
+                "en": [
+                  "Seamless track transitions with a 3-second hold buffer so the Discord activity card stays steady between songs."
+                ]
+              }
+            ]
+          },
+          {
+            "id": "performance-and-stability",
+            "icon": "updates",
+            "title": {
+              "ru": "Оптимизация и стабильность",
+              "en": "Optimization and stability"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Оверлей скриншотов поднимается лениво только по запросу: минус 1 процесс WebView2 и до 36 МБ меньше Private RAM на старте."
+                ],
+                "en": [
+                  "Screenshot overlay launches lazily on first capture: 1 fewer WebView2 process and up to 36 MiB less Private RAM at idle."
+                ]
+              },
+              {
+                "ru": [
+                  "На 10–17% меньше нагрузки на JS-поток за счёт умного сна анимаций и кэширования размеров, без изменения плавности."
+                ],
+                "en": [
+                  "10–17% less JS main-thread work via VSync-aligned low-frequency scheduling and cached measurements with identical animation smoothness."
+                ]
+              },
+              {
+                "ru": [
+                  "Убрана паника при раннем автозапуске Windows в 7 модулях, починены эмодзи и язык в боковом доке, добавлена кнопка очистки горячих клавиш ×."
+                ],
+                "en": [
+                  "Fixed early-boot Windows panics across 7 modules, repaired side-dock emoji/EN tooltips, and added an explicit × clear button to hotkeys."
+                ]
+              }
+            ]
+          }
+        ],
+        "updateInstructions": {
+          "ru": "Для обновления Portable закрой Woods Island через меню в трее, затем замени исполняемый файл.",
+          "en": "To update Portable, close Woods Island from the tray before replacing the executable."
+        }
+      }
+    ]
+  }
+}

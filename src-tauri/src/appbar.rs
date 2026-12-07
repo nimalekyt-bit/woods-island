@@ -332,7 +332,7 @@ fn apply(hwnd: HWND, data: &WindowData) {
         publish(data, None, "setting", None, changed);
         return;
     }
-    if matches!(settings["positionMode"].as_str(), Some("bottom" | "taskbar")) {
+    if settings["positionFlush"] == true || !matches!(settings["positionMode"].as_str(), None | Some("top" | "auto")) {
         let changed = remove(hwnd, data);
         publish(data, None, "position", None, changed);
         return;

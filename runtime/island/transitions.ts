@@ -9,6 +9,8 @@ export const PLAIN_FOLDED: Spring = { type: 'spring', stiffness: 520, damping: 4
 export const LIQUID_OPEN: Spring = { type: 'spring', stiffness: 260, damping: 18, mass: 1 };
 export const LIQUID_FOLDED: Spring = { type: 'spring', stiffness: 340, damping: 21, mass: 1 };
 export const LYRICS_SIZE: Spring = { type: 'spring', stiffness: 220, damping: 30, mass: 1 };
+export const PLACED_PANEL: Spring = { type: 'spring', stiffness: 320, damping: 36, mass: 0.96 };
+export const PLACED_COMPACT: Spring = { type: 'spring', stiffness: 390, damping: 39, mass: 0.94 };
 
 /** Bound overshoot to the same CSS-pixel tolerance for large and small changes. */
 export function amplitudeSpring(delta: number, tolerance: number): Spring {

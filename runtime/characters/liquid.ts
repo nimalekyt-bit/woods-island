@@ -1,13 +1,17 @@
 import { publishLiquidContour, clearLiquidContour } from './liquid-contour';
 import { liquidSpectrumBands } from '../media/spectrum-state';
 import type { CharacterMood } from './types';
+import type { OpeningDirection } from '../island/placement';
 import { advanceLiquidWave, createEnvelope, gaussian, liquidBottomAt, LIQUID_POINTS,
-  smoothLiquidPath, updateEnvelope, type LiquidPoint } from './liquid-geometry';
+  smoothLiquidPath, updateEnvelope, liquidAxis, type LiquidPoint } from './liquid-geometry';
 
 export interface LiquidOptions {
   mood: CharacterMood; accent?: string | null; ears: boolean; round: boolean; rain: boolean; scaled: boolean;
   /** False retains the historical sampled-corner geometry for reference fixtures. */
   smoothCorners?: boolean;
+  direction?: OpeningDirection;
+  radius?: number;
+  dragging?: boolean;
 }
 export interface LiquidAudio {
   level: number; bands: readonly number[]; bandsAt: number; liquidSpectrum: boolean;
@@ -31,6 +35,7 @@ const rimColors: Record<CharacterMood, string> = {
   happy: '#97C459', attn: '#EF9F27', sad: '#ff6b6b', eat: '#85B7EB', sleep: '#5F5E5A',
 };
 const namespace = 'http://www.w3.org/2000/svg';
+const taperWeights = Array.from({ length: LIQUID_POINTS }, (_, index) => Math.sin(Math.PI * index / 89) ** 0.7);
 function element<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string>, parent: SVGElement): SVGElementTagNameMap[K] {
   const node = document.createElementNS(namespace, tag);
   for (const name in attributes) node.setAttribute(name, attributes[name]);
@@ -58,6 +63,7 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
   const body = element('path', {}, svg);
   body.style.fill = `url(#${gradientId})`; body.style.stroke = 'var(--island-edge, transparent)';
   const rim = element('path', { fill: 'none', 'stroke-width': '1.8', 'stroke-linecap': 'round' }, svg);
+  let halo: SVGPathElement | null = null;
   const displacement = new Float32Array(LIQUID_POINTS), velocity = new Float32Array(LIQUID_POINTS), target = new Float32Array(LIQUID_POINTS);
   let width = 150, height = 30, previousHeight = 30, previousWidth = 150, previousHeightVelocity = 0;
   let resizeUntil = 0, mood = ports.options().mood, moodSince = now(), lastFrame = 0;
@@ -68,14 +74,15 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
   const spikeStrengths = new Float32Array(Math.ceil(LIQUID_POINTS / 7)).fill(1);
   const bandLevels = new Float32Array(spikeStrengths.length);
   const measuredLobes = new Float32Array(spikeStrengths.length);
-  let spectrumBlend = 0;
-  const radius = () => Math.min(height / 2, height > 60 ? 32 : 26);
-  const bottomAt = (x: number) => liquidBottomAt(x, width, height);
+  let spectrumBlend = 0, sidePeak = 0.24;
+  let audioWeight = mood === 'music' ? 1 : 0, publishedAudioWeight = -1;
+  let animatedRadius: number | undefined, joinedRadius = 0, earScale = 1;
+  const radius = () => Math.min(width / 2, height / 2, animatedRadius ?? (height > 60 ? 32 : 26));
+  const bottomAt = (x: number) => liquidBottomAt(x, width, height, radius());
   const smoothCorners = () => ports.options().smoothCorners !== false;
   const xAt = (index: number) => smoothCorners() ? -width / 2 + radius() + index / 89 * (width - 2 * radius()) : -width / 2 + index / 89 * width;
-  const taperAt = (index: number) => Math.sin(Math.PI * index / 89) ** 0.7;
   const impulse = (x: number, strength: number, spread: number) => {
-    for (let index = 0; index < LIQUID_POINTS; index++) velocity[index] += strength * gaussian((xAt(index) - x) / spread) * taperAt(index);
+    for (let index = 0; index < LIQUID_POINTS; index++) velocity[index] += strength * gaussian((xAt(index) - x) / spread) * taperWeights[index];
   };
   const createDrop = (x: number, y: number, vy: number, r: number): Drop => {
     const group = element('g', {}, dropLayer);
@@ -86,23 +93,58 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
     drops.push(drop); return drop;
   };
   let svgWidthAttr = '', svgHeightAttr = '', svgViewBoxAttr = '';
-  const measure = () => {
-    const rect = parent.getBoundingClientRect();
-    if (ports.options().scaled) {
-      const style = getComputedStyle(parent); width = parseFloat(style.width); height = parseFloat(style.height);
-    } else { width = rect.width; height = rect.height; }
-    const nextW = width.toFixed(2);
-    const nextH = (height + 120).toFixed(1);
-    const nextVb = `${(-width / 2).toFixed(2)} 0 ${nextW} ${nextH}`;
-    if (nextW !== svgWidthAttr) { svg.setAttribute('width', nextW); svgWidthAttr = nextW; }
-    if (nextH !== svgHeightAttr) { svg.setAttribute('height', nextH); svgHeightAttr = nextH; }
-    if (nextVb !== svgViewBoxAttr) { svg.setAttribute('viewBox', nextVb); svgViewBoxAttr = nextVb; }
-    return rect;
+  let direction: OpeningDirection = 'down', axis = liquidAxis(direction, 150, 30);
+  let axisWidth = 150, axisHeight = 30;
+  const measure = (options: LiquidOptions, bounds?: DOMRect) => {
+    const style = options.scaled ? getComputedStyle(parent) : options.direction ? parent.style : null;
+    let actualWidth = parseFloat(style?.width ?? '');
+    let actualHeight = parseFloat(style?.height ?? '');
+    if (!actualWidth || !actualHeight) {
+      const rect = bounds ?? parent.getBoundingClientRect();
+      actualWidth ||= rect.width;
+      actualHeight ||= rect.height;
+    }
+    const nextDirection = options.direction ?? 'down';
+    // Read an inward corner while the shape is springing.
+    const key = nextDirection === 'up' ? 'borderTopLeftRadius'
+      : nextDirection === 'left' ? 'borderBottomLeftRadius' : 'borderBottomRightRadius';
+    const corner = parseFloat(parent.style?.[key] ?? '');
+    animatedRadius = options.radius === undefined ? undefined : Number.isFinite(corner) ? corner : options.radius;
+    const bottomNotch = nextDirection === 'up' && options.ears;
+    const ears = bottomNotch ? parseFloat(parent.style.getPropertyValue('--wi-notch-ears')) : NaN;
+    earScale = Number.isFinite(ears) ? ears : 1;
+    joinedRadius = bottomNotch ? parseFloat(parent.style.borderBottomLeftRadius) || 0 : 0;
+    const lateral = nextDirection === 'left' || nextDirection === 'right';
+    width = lateral ? actualHeight : actualWidth;
+    height = lateral ? actualWidth : actualHeight;
+    const turned = direction !== nextDirection;
+    if (turned) {
+      direction = nextDirection;
+      displacement.fill(0); velocity.fill(0);
+      previousWidth = width; previousHeight = height;
+      clearLiquidContour(contourOwner);
+      lastBodyD = '';
+    }
+    if (!svgViewBoxAttr || turned || axisWidth !== actualWidth || axisHeight !== actualHeight) {
+      axisWidth = actualWidth; axisHeight = actualHeight;
+      if (turned || direction !== 'down') {
+        axis = liquidAxis(direction, actualWidth, actualHeight);
+        svg.style.transform = direction === 'down' ? '' : `matrix(${axis.matrix.join(',')})`;
+        svg.style.transformOrigin = direction === 'down' ? '' : '0 0';
+        svg.dataset.liquidAxis = direction;
+      }
+      const nextW = width.toFixed(2);
+      const nextH = (height + 120).toFixed(1);
+      const nextVb = `${(-width / 2).toFixed(2)} 0 ${nextW} ${nextH}`;
+      if (nextW !== svgWidthAttr) { svg.setAttribute('width', nextW); svgWidthAttr = nextW; }
+      if (nextH !== svgHeightAttr) { svg.setAttribute('height', nextH); svgHeightAttr = nextH; }
+      if (nextVb !== svgViewBoxAttr) { svg.setAttribute('viewBox', nextVb); svgViewBoxAttr = nextVb; }
+    }
   };
   const clip = parent.querySelector<HTMLElement>(':scope > [data-liquid-clip]');
   const squash = clip?.querySelector<HTMLElement>(':scope > [data-liquid-squash]') ?? null;
   let clipApplied = false, squashApplied = false, gradientHeight = 30;
-  let lastBodyD = '', lastRimD = '', lastRimStroke = '', lastRimOpacity = '';
+  let lastBodyD = '', lastRimD = '', lastRimStroke = '', lastRimOpacity = '', lastSideSpectrum = false;
   const applyContentShape = (points: LiquidPoint[], halfWidth: number, sideHeight: number) => {
     if (!clip) return;
     let upward = 0, center = 0, count = 0;
@@ -111,7 +153,12 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
       if (index > LIQUID_POINTS * 0.15 && index < LIQUID_POINTS * 0.85) { center += displacement[index]; count++; }
     }
     center /= count;
-    if (upward > 5) {
+    if (upward > 5 && direction !== 'down') {
+      const outline: LiquidPoint[] = [[0, 0], [width, 0], [width, height],
+        ...points.slice().reverse().map(([x, y]): LiquidPoint => [x + halfWidth, y]), [0, height]];
+      clip.style.clipPath = `polygon(${outline.map(([u, v]) => axis.point(u, v).map(n => `${n.toFixed(1)}px`).join(' ')).join(',')})`;
+      clipApplied = true;
+    } else if (upward > 5) {
       const path = smoothLiquidPath(points.map(([x, y]): LiquidPoint => [x + halfWidth, y]).reverse());
       const r = radius();
       clip.style.clipPath = smoothCorners()
@@ -123,7 +170,10 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
     const narrow = Math.max(0, Math.min(1, (90 - height) / 42));
     const depression = center < -3 ? center * Math.min(1, (-center - 3) / 4) : 0;
     const scale = depression < 0 && narrow > 0 ? 1 + depression / Math.max(height, 1) * narrow : 1;
-    if (scale < 1) { squash.style.transform = `scaleY(${scale.toFixed(3)})`; squashApplied = true; }
+    if (scale < 1) {
+      const axis = direction === 'left' || direction === 'right' ? 'X' : 'Y';
+      squash.style.transform = `scale${axis}(${scale.toFixed(3)})`; squashApplied = true;
+    }
     else if (squashApplied) { squash.style.transform = ''; squashApplied = false; }
   };
   const renderShape = () => {
@@ -131,8 +181,9 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
     for (let index = 0; index < LIQUID_POINTS; index++) { const x = xAt(index); points.push([x, bottomAt(x) + displacement[index]]); }
     const curveRadius = radius(), halfWidth = width / 2, sideHeight = Math.max(0, height - curveRadius);
     const options = ports.options();
-    const ears = options.ears ? Math.min(14, sideHeight) : 0;
-    const round = options.round && ears === 0 ? curveRadius : 0, top = options.ears ? -2 : 0;
+    const ears = options.ears ? Math.min(14, sideHeight) * earScale : 0;
+    const round = ears === 0 ? (options.round ? curveRadius : Math.min(curveRadius, joinedRadius)) : 0;
+    const top = options.ears ? -Number((2 * earScale).toFixed(2)) : 0;
     const format = (value: number) => value.toFixed(2);
     const nextBodyD = `M${format(-halfWidth - ears + round)},${top} H${format(halfWidth + ears - round)}`
       + (top < 0 ? ' V0' : '')
@@ -143,7 +194,12 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
         : ` L${format(halfWidth)},${format(sideHeight)} L${smoothLiquidPath(points.slice().reverse())} L${format(-halfWidth)},${format(sideHeight)}`)
       + (ears > 0 ? ` L${format(-halfWidth)},${format(ears)} A${format(ears)},${format(ears)} 0 0 0 ${format(-halfWidth - ears)},0` : '')
       + (round > 0 ? ` L${format(-halfWidth)},${format(round)} A${format(round)},${format(round)} 0 0 1 ${format(-halfWidth + round)},0` : '') + ' Z';
-    if (nextBodyD !== lastBodyD) { body.setAttribute('d', nextBodyD); lastBodyD = nextBodyD; publishLiquidContour(contourOwner,{width,height,points}); }
+    const weight = direction === 'up' ? Math.round(audioWeight * 20) / 20 : 0;
+    if (nextBodyD !== lastBodyD || weight !== publishedAudioWeight) {
+      body.setAttribute('d', nextBodyD); lastBodyD = nextBodyD;
+      publishedAudioWeight = weight;
+      publishLiquidContour(contourOwner, { width, height, points, direction, audioWeight: weight, quadratic: true, radius: curveRadius });
+    }
     const nextRimD = 'M' + smoothLiquidPath(points.slice(4, 86).map(([x, y]): LiquidPoint => [x, y - 2.2]));
     if (nextRimD !== lastRimD) { rim.setAttribute('d', nextRimD); lastRimD = nextRimD; }
     if (height !== gradientHeight) { gradient.setAttribute('y2', format(height)); gradientHeight = height; }
@@ -156,14 +212,20 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
       mood = nextMood; moodSince = timeMs; happyDrop = eaten = false;
       if (mood === 'music') impulse(0, -120, 80);
     }
-    const elapsed = timeMs - moodSince, bounds = measure();
+    // The audio contour keeps ringing briefly after playback stops.
+    audioWeight = mood === 'music' ? 1 : Math.max(0, audioWeight - dt * 1.65);
+    const cursor = options.dragging ? null : ports.cursor();
+    const bounds = cursor && (options.direction || !contourOwner.closest('[data-island-layout="bottom"]'))
+      ? parent.getBoundingClientRect() : undefined;
+    const elapsed = timeMs - moodSince;
+    measure(options, bounds);
     const heightVelocity = (height - previousHeight) / Math.max(dt, 0.004);
     if (!shrinking && heightVelocity < -300 && height < previousHeight) shrinking = true;
     else if (shrinking && heightVelocity > -40) { shrinking = false; collapsedAt = height < 70 ? timeMs : timeMs - 620 * 0.45; }
     const recovering = shrinking || timeMs - collapsedAt < 620;
     const restored = shrinking ? 0 : Math.min(1, Math.max(0, (timeMs - collapsedAt - 620 * 0.45) / (620 * 0.55)));
     const sizeImpulse = Math.max(-140, Math.min(140, -(heightVelocity - previousHeightVelocity) * 0.45));
-    if (Math.abs(sizeImpulse) > 0.5) for (let index = 1; index < 89; index++) velocity[index] += sizeImpulse * taperAt(index);
+    if (Math.abs(sizeImpulse) > 0.5) for (let index = 1; index < 89; index++) velocity[index] += sizeImpulse * taperWeights[index];
     if (Math.abs(height - previousHeight) > 0.3 || Math.abs(width - previousWidth) > 0.3) resizeUntil = timeMs + 400;
     previousHeightVelocity = heightVelocity; previousHeight = height; previousWidth = width;
     let volumeEnvelope = 0, heard = 0;
@@ -192,32 +254,44 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
         if (shaped > strongestLobe) strongestLobe = shaped;
       }
     }
-    const musicDepth = Math.min(30, height * 0.9);
-    const measuredDepth = Math.min(32, height * 0.92);
+    const lateral = direction === 'left' || direction === 'right';
+    const sideSpectrum = lateral && mood === 'music';
+    sidePeak = Math.max(0.24, strongestLobe, sidePeak * Math.exp(-dt / 0.9));
+    const sideLobes = Math.max(4, Math.min(9, Math.round((width - 2 * radius()) / 13)));
+    const musicDepth = lateral ? Math.min(16, height * 0.33) : Math.min(30, height * 0.9);
+    const measuredDepth = lateral ? Math.min(19, height * 0.4) : Math.min(32, height * 0.92);
     const activeFloor = islandSpectrum ? 0.08 * Math.min(1, strongestLobe * 4) : 0;
-    const cursor = ports.cursor();
-    const pointer = cursor && !contourOwner.closest('[data-island-layout="bottom"]')
-      ? { x: cursor.x - (bounds.left + width / 2), y: cursor.y - bounds.top } : null;
+    const beat = mood === 'music' ? 0.25 + 0.75 * Math.max(0, Math.sin(timeMs / 545 * Math.PI)) ** 2 : 0;
+    const envelopeLevel = beat + (volumeEnvelope - beat) * heard;
+    let pointer: readonly [number, number] | null = null;
+    if (cursor && bounds) {
+      const sx = options.direction && bounds.width > 0 ? axisWidth / bounds.width : 1;
+      const sy = options.direction && bounds.height > 0 ? axisHeight / bounds.height : 1;
+      pointer = axis.cursor((cursor.x - bounds.left) * sx, (cursor.y - bounds.top) * sy);
+    }
     for (let index = 0; index < LIQUID_POINTS; index++) {
-      const x = xAt(index), taper = taperAt(index);
+      const x = xAt(index), taper = taperWeights[index];
       let amplitude = 0;
       if (mood === 'idle') amplitude = 2.5 * Math.sin(index * 0.12 + timeMs / 1100);
       if (mood === 'music') {
-        const beat = 0.25 + 0.75 * Math.max(0, Math.sin(timeMs / 545 * Math.PI)) ** 2;
-        const envelopeLevel = beat + (volumeEnvelope - beat) * heard;
-        const variation = 1 + (spikeStrengths[Math.floor(index / 7)] - 1) * heard;
+        const phase = index / (LIQUID_POINTS - 1) * (sideLobes - 1);
+        const lobe = Math.round(phase);
+        const bandIndex = lateral ? Math.round(lobe * (bandLevels.length - 1) / (sideLobes - 1)) : Math.floor(index / 7);
+        const variation = 1 + (spikeStrengths[bandIndex] - 1) * heard;
         const offset = index % 7 - 3, spike = Math.max(0, 1 - Math.abs(offset) / 3.5);
+        const shoulder = lateral ? (0.5 + 0.5 * Math.cos(2 * Math.PI * (phase - lobe))) ** 0.9 : spike * spike;
         const signal = envelopeLevel * variation;
         const edgeDistance = Math.min(index, 89 - index) - 4;
         const edge = Math.max(0, Math.min(1, edgeDistance / 6)), smoothEdge = edge * edge * (3 - 2 * edge);
         if (islandSpectrum) {
           // Match Island's sleek quadratic spike profile while settling cleanly to zero in silence.
-          const liveLobe = activeFloor + (1 - activeFloor) * measuredLobes[Math.floor(index / 7)];
+          const band = measuredLobes[bandIndex];
+          const liveLobe = activeFloor + (1 - activeFloor) * (lateral ? Math.min(1, band / sidePeak) : band);
           const combined = signal + (liveLobe - signal) * spectrumBlend;
-          amplitude = measuredDepth * combined * spike * spike * (1 + (smoothEdge - 1) * spectrumBlend);
+          amplitude = measuredDepth * combined * shoulder * (1 + (smoothEdge - 1) * spectrumBlend);
         } else {
-          const combined = signal + (0.1 + 0.9 * bandLevels[Math.floor(index / 7)] - signal) * spectrumBlend;
-          amplitude = musicDepth * combined * spike * spike * (1 + (smoothEdge - 1) * spectrumBlend);
+          const combined = signal + (0.1 + 0.9 * bandLevels[bandIndex] - signal) * spectrumBlend;
+          amplitude = musicDepth * combined * shoulder * (1 + (smoothEdge - 1) * spectrumBlend);
         }
       }
       if (mood === 'think') amplitude = 4 * Math.sin(index * 0.32 - timeMs / 130);
@@ -228,8 +302,8 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
       }
       if (mood === 'eat') amplitude = elapsed < 700 ? 12 * Math.min(1, elapsed / 700) * gaussian(x / 24) : 0;
       if (mood === 'sleep') amplitude = 10 * taper ** 2 + 1.2 * Math.sin(timeMs / 1500);
-      if (pointer && mood !== 'sleep' && pointer.y > height * 0.6 && Math.abs(pointer.x) < width / 2 + 60)
-        amplitude += 22 * Math.exp(-Math.max(0, pointer.y - height) / 140) * gaussian((x - pointer.x) / 40);
+      if (pointer && mood !== 'sleep' && pointer[1] > height * 0.6 && Math.abs(pointer[0] - width / 2) < width / 2 + 60)
+        amplitude += (lateral ? 14 : 22) * Math.exp(-Math.max(0, pointer[1] - height) / 140) * gaussian((x - pointer[0] + width / 2) / 40);
       target[index] = amplitude * taper * restored;
     }
     const spiky = !recovering && (mood === 'music' || mood === 'attn' || mood === 'sad');
@@ -260,12 +334,30 @@ export function mountLiquidIsland(svg: SVGSVGElement, ports: LiquidPorts, initia
       drop.g.setAttribute('transform', `translate(${drop.x.toFixed(1)},${drop.y.toFixed(1)})`); return true;
     });
     renderShape();
-    const nextStroke = mood === 'music' && options.accent ? options.accent : rimColors[mood];
+    const tone = mood === 'music' && options.accent ? options.accent : rimColors[mood];
+    const nextStroke = sideSpectrum ? `color-mix(in srgb, ${tone} 82%, #ffe9d7)` : tone;
     if (nextStroke !== lastRimStroke) { rim.style.stroke = nextStroke; lastRimStroke = nextStroke; }
-    const nextOpacity = mood === 'sleep' ? '0.35' : mood === 'attn' ? (0.5 + 0.4 * Math.abs(Math.sin(timeMs / 120))).toFixed(2) : '0.75';
+    if (sideSpectrum !== lastSideSpectrum) {
+      rim.setAttribute('stroke-width', sideSpectrum ? '1.45' : '1.8');
+      lastSideSpectrum = sideSpectrum;
+      if (!sideSpectrum) { halo?.remove(); halo = null; }
+    }
+    if (sideSpectrum) {
+      halo ??= element('path', { fill: 'none', 'stroke-width': '3.5', 'stroke-linecap': 'round',
+        'data-side-spectrum': '', opacity: '0.17' }, svg);
+      if (halo.style.stroke !== tone) halo.style.stroke = tone;
+      if (halo.getAttribute('d') !== lastRimD) halo.setAttribute('d', lastRimD);
+    }
+    const nextOpacity = sideSpectrum ? '0.85' : mood === 'sleep' ? '0.35' : mood === 'attn' ? (0.5 + 0.4 * Math.abs(Math.sin(timeMs / 120))).toFixed(2) : '0.75';
     if (nextOpacity !== lastRimOpacity) { rim.setAttribute('opacity', nextOpacity); lastRimOpacity = nextOpacity; }
   };
-  const measureChanged = () => { const beforeWidth = width, beforeHeight = height; measure(); if (width !== beforeWidth || height !== beforeHeight) renderShape(); };
+  const measureChanged = () => {
+    const beforeWidth = width, beforeHeight = height, beforeRadius = radius();
+    const beforeJoinedRadius = joinedRadius, beforeEarScale = earScale;
+    measure(ports.options());
+    if (width !== beforeWidth || height !== beforeHeight || radius() !== beforeRadius ||
+        joinedRadius !== beforeJoinedRadius || earScale !== beforeEarScale) renderShape();
+  };
   measuredIslands.add(measureChanged);
   draw(now());
   return {

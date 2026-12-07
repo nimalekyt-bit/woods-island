@@ -3,22 +3,26 @@ import type { CharacterMood } from './types';
 import { getCursor, subscribeCursor } from './cursor';
 import { subscribeAnimationFrames } from './scheduler';
 import { mountLiquidIsland, type LiquidAudio, type LiquidOptions } from './liquid';
+import type { OpeningDirection } from '../island/placement';
 
 export interface LiquidIslandProps {
   mood: CharacterMood; accent?: string | null; ears?: boolean; round?: boolean; rain?: boolean;
   tint?: string | null; scaled?: boolean; still?: boolean; readAudio: () => LiquidAudio;
+  direction?: OpeningDirection;
+  radius?: number;
+  dragging?: boolean;
 }
 export function LiquidIsland({ mood, accent, ears = false, round = false, rain = false,
-  tint = null, scaled = false, still = false, readAudio }: LiquidIslandProps) {
+  tint = null, scaled = false, still = false, readAudio, direction, radius, dragging = false }: LiquidIslandProps) {
   const svg = React.useRef<SVGSVGElement>(null);
-  const options = React.useRef<LiquidOptions>({ mood, accent, ears, round, rain, scaled });
-  options.current = { mood, accent, ears, round, rain, scaled };
+  const options = React.useRef<LiquidOptions>({ mood, accent, ears, round, rain, scaled, direction, radius, dragging });
+  options.current = { mood, accent, ears, round, rain, scaled, direction, radius, dragging };
   const audio = React.useRef(readAudio); audio.current = readAudio;
   const fill = tint ? `color-mix(in srgb, ${tint} 30%, var(--color-island))` : 'var(--color-island)';
   const currentFill = React.useRef(fill); currentFill.current = fill;
   const engine = React.useRef<ReturnType<typeof mountLiquidIsland> | null>(null);
   React.useEffect(() => { engine.current?.updateFill(fill); }, [fill]);
-  React.useEffect(() => { engine.current?.draw(performance.now()); }, [mood, accent, ears, round, rain, scaled]);
+  React.useEffect(() => { engine.current?.draw(performance.now()); }, [mood, accent, ears, round, rain, scaled, direction, radius]);
   React.useEffect(() => {
     const root = svg.current;
     if (!root?.parentElement) return;

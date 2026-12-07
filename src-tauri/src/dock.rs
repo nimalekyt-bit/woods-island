@@ -9,7 +9,7 @@ use base64::Engine;
 use image::{imageops::FilterType, RgbaImage};
 use serde_json::Value;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicU32, Ordering},
     Arc, Mutex,
 };
 use std::time::Instant;
@@ -55,6 +55,10 @@ impl DockSide {
             Self::Right
         }
     }
+
+    fn opposite(self) -> Self {
+        match self { Self::Left => Self::Right, Self::Right => Self::Left }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +80,7 @@ pub struct DockConfig {
     pub scale: f64,
     pub capture_visible: bool,
     pub fullscreen_hidden: bool,
+    pub island_hwnd: isize,
     pub empty_label: String,
     pub items: Vec<DockAppItem>,
 }
@@ -92,6 +97,7 @@ impl Default for DockConfig {
             scale: 1.0,
             capture_visible: false,
             fullscreen_hidden: false,
+            island_hwnd: 0,
             empty_label: "Лаунчер".into(),
             items: Vec::new(),
         }
@@ -103,7 +109,6 @@ static DESIRED: std::sync::LazyLock<Mutex<DockConfig>> =
     std::sync::LazyLock::new(|| Mutex::new(DockConfig::default()));
 static OPEN_LAUNCHER_CB: std::sync::LazyLock<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> =
     std::sync::LazyLock::new(|| Mutex::new(None));
-static CURSOR_INSIDE: AtomicBool = AtomicBool::new(false);
 
 struct CachedItem {
     item: DockAppItem,
@@ -155,6 +160,44 @@ pub fn dock_layout(item_count: usize, scale: f64) -> (i32, i32, i32, i32, i32, i
     let canvas_w = cap_w + shadow + edge_gap;
     let canvas_h = cap_h + shadow * 2;
     (canvas_w, canvas_h, shadow, shadow, cap_w, cap_h, stride)
+}
+
+/// Keep the handle and the opened dock centered on the same point. Reserve the
+/// entire opened height when finding a slot so the handle never promises a blocked dock.
+fn dock_center(top: i32, bottom: i32, height: i32, avoid: Option<(i32, i32)>, gap: i32) -> Option<i32> {
+    let center = top + (bottom - top) / 2;
+    let fit = |start, end| {
+        let min = start + height / 2;
+        let max = end - (height - height / 2);
+        (min <= max).then(|| center.clamp(min, max))
+    };
+    let Some((y1, y2)) = avoid.filter(|(y1, y2)| *y1 < bottom && *y2 > top) else {
+        return fit(top, bottom);
+    };
+    [fit(top, y1 - gap), fit(y2 + gap, bottom)].into_iter().flatten()
+        .min_by_key(|candidate| (candidate - center).abs())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DockPosition {
+    side: DockSide,
+    center: i32,
+}
+
+fn dock_position(cfg: &DockConfig, item_count: usize, island: Option<RECT>) -> Option<DockPosition> {
+    let (width, height, ..) = dock_layout(item_count, cfg.scale);
+    let gap = (12.0 * cfg.scale).round() as i32;
+    let right = cfg.mon_left + cfg.mon_width;
+    [cfg.side, cfg.side.opposite()].into_iter().find_map(|side| {
+        let range = match side {
+            DockSide::Left => (cfg.mon_left, cfg.mon_left + width),
+            DockSide::Right => (right - width, right),
+        };
+        let avoid = island.filter(|pill| pill.left - gap < range.1 && pill.right + gap > range.0)
+            .map(|pill| (pill.top, pill.bottom));
+        dock_center(cfg.mon_top, cfg.mon_top + cfg.mon_height, height, avoid, gap)
+            .map(|center| DockPosition { side, center })
+    })
 }
 
 /// Maps a local pixel `(lx, ly)` inside the open dock canvas to an item index.
@@ -629,9 +672,43 @@ struct DockRuntime {
     last_win_y: i32,
     last_win_w: i32,
     last_win_h: i32,
+    position: Option<DockPosition>,
 }
 
 impl DockRuntime {
+    fn side(&self) -> DockSide {
+        self.position.map_or(self.cfg.side, |position| position.side)
+    }
+
+    unsafe fn refresh_position(&mut self) -> Option<DockPosition> {
+        let next = if self.cfg.enabled && !self.cfg.fullscreen_hidden && !crate::placement::dragging() {
+            let island = crate::win::WindowManager::screen_pill_bounds(HWND(self.cfg.island_hwnd as _));
+            dock_position(&self.cfg, self.cached.len(), island)
+        } else {
+            None
+        };
+        if next != self.position {
+            self.wait_for_edge_exit = self.target_open;
+            self.hide_dock();
+            self.position = next;
+        }
+        next
+    }
+
+    unsafe fn hide_dock(&mut self) {
+        self.target_open = false;
+        self.progress = 0.0;
+        self.hovered = None;
+        self.pressed = None;
+        self.leave_since = None;
+        self.ensure_anim_timer(false);
+        self.hide_tooltip();
+        if self.visible {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+            self.visible = false;
+        }
+    }
+
     fn rebuild_icons(&mut self) {
         let s = self.cfg.scale.clamp(1.0, 3.0);
         let norm_px = (28.0 * s).round().max(16.0) as u32;
@@ -678,7 +755,7 @@ impl DockRuntime {
         let pad_y = (8.0 * s).round() as i32;
         let edge_gap = (6.0 * s).round() as i32;
         let anchor_y = self.last_win_y + cap_y + pad_y + (idx as i32) * stride + stride / 2;
-        let anchor_x = match self.cfg.side {
+        let anchor_x = match self.side() {
             DockSide::Right => self.last_win_x + shadow,
             DockSide::Left => self.last_win_x + edge_gap + cap_w,
         };
@@ -687,7 +764,7 @@ impl DockRuntime {
             label,
             anchor_x,
             anchor_y,
-            self.cfg.side,
+            self.side(),
             self.cfg.mon_left,
             self.cfg.mon_width,
             self.cfg.scale,
@@ -696,14 +773,7 @@ impl DockRuntime {
     }
 
     unsafe fn paint(&mut self) {
-        if !self.cfg.enabled || self.cfg.fullscreen_hidden {
-            self.hide_tooltip();
-            if self.visible {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-                self.visible = false;
-            }
-            return;
-        }
+        let Some(DockPosition { side, center }) = self.refresh_position() else { return; };
         let eased = {
             let t = self.progress.clamp(0.0, 1.0);
             1.0 - (1.0 - t).powi(3)
@@ -711,18 +781,18 @@ impl DockRuntime {
         let (w, h, bgra) = render_dock_frame(
             &self.cached,
             self.cfg.scale,
-            self.cfg.side,
+            side,
             eased,
             self.hovered,
             self.pressed,
             self.activated.map(|(index, at)| (index, (at.elapsed().as_secs_f32() / 0.18).min(1.0))),
         );
         // Strictly clamp HWND inside its own monitor — NEVER bleeds onto adjacent monitors!
-        let screen_x = match self.cfg.side {
+        let screen_x = match side {
             DockSide::Right => self.cfg.mon_left + self.cfg.mon_width - w,
             DockSide::Left => self.cfg.mon_left,
         };
-        let screen_y = self.cfg.mon_top + (self.cfg.mon_height - h) / 2;
+        let screen_y = center - h / 2;
         self.last_win_x = screen_x;
         self.last_win_y = screen_y;
         self.last_win_w = w;
@@ -773,20 +843,24 @@ impl DockRuntime {
         if !self.cfg.enabled || self.cfg.fullscreen_hidden {
             return;
         }
+        let Some(DockPosition { side, center }) = self.refresh_position() else { return; };
+        if !self.visible { self.paint(); }
+        if crate::win::WindowManager::passive_qa() { return; }
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_err() {
             return;
         }
-        let in_mon_y = pt.y >= self.cfg.mon_top + 60
-            && pt.y <= self.cfg.mon_top + self.cfg.mon_height - 60;
-        let edge_hit = match self.cfg.side {
+        let handle_range = (36.0 * self.cfg.scale).round() as i32;
+        let near_handle = (pt.y - center).abs() <= handle_range;
+        let trigger = (8.0 * self.cfg.scale).round() as i32;
+        let edge_hit = match side {
             DockSide::Right => {
-                pt.x >= self.cfg.mon_left + self.cfg.mon_width - 5
+                pt.x >= self.cfg.mon_left + self.cfg.mon_width - trigger
                     && pt.x < self.cfg.mon_left + self.cfg.mon_width
-                    && in_mon_y
+                    && near_handle
             }
             DockSide::Left => {
-                pt.x >= self.cfg.mon_left && pt.x <= self.cfg.mon_left + 5 && in_mon_y
+                pt.x >= self.cfg.mon_left && pt.x < self.cfg.mon_left + trigger && near_handle
             }
         };
         let inside_win = self.visible
@@ -794,7 +868,6 @@ impl DockRuntime {
             && pt.x < self.last_win_x + self.last_win_w
             && pt.y >= self.last_win_y
             && pt.y < self.last_win_y + self.last_win_h;
-        CURSOR_INSIDE.store(inside_win, Ordering::Relaxed);
 
         if self.wait_for_edge_exit {
             self.wait_for_edge_exit = edge_hit || inside_win;
@@ -884,7 +957,7 @@ unsafe extern "system" fn dock_wnd_proc(
                     rt.set_target_open(true);
                     if rt.progress > 0.5 {
                         let count = rt.cached.len().max(1);
-                        let slot = hit_test_slot(lx, ly, count, rt.cfg.scale, rt.cfg.side);
+                        let slot = hit_test_slot(lx, ly, count, rt.cfg.scale, rt.side());
                         if slot != rt.hovered {
                             rt.hovered = slot;
                             rt.paint();
@@ -901,7 +974,7 @@ unsafe extern "system" fn dock_wnd_proc(
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     if rt.progress > 0.5 {
                         let count = rt.cached.len().max(1);
-                        rt.pressed = hit_test_slot(lx, ly, count, rt.cfg.scale, rt.cfg.side);
+                        rt.pressed = hit_test_slot(lx, ly, count, rt.cfg.scale, rt.side());
                         rt.paint();
                     }
                 }
@@ -918,10 +991,10 @@ unsafe extern "system" fn dock_wnd_proc(
                     let pressed = rt.pressed.take();
                     if rt.progress > 0.5 {
                         if rt.cached.is_empty() {
-                            if hit_test_slot(lx, ly, 1, rt.cfg.scale, rt.cfg.side).is_some() {
+                            if hit_test_slot(lx, ly, 1, rt.cfg.scale, rt.side()).is_some() && pressed.is_some() {
                                 open_empty = true;
                             }
-                        } else if let Some(idx) = hit_test_slot(lx, ly, rt.cached.len(), rt.cfg.scale, rt.cfg.side).filter(|idx| Some(*idx) == pressed) {
+                        } else if let Some(idx) = hit_test_slot(lx, ly, rt.cached.len(), rt.cfg.scale, rt.side()).filter(|idx| Some(*idx) == pressed) {
                             to_launch = Some(rt.cached[idx].item.path.clone());
                             rt.activated = Some((idx, Instant::now()));
                             rt.wait_for_edge_exit = true;
@@ -949,7 +1022,7 @@ unsafe extern "system" fn dock_wnd_proc(
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     if rt.progress > 0.5 {
-                        if let Some(idx) = hit_test_slot(lx, ly, rt.cached.len(), rt.cfg.scale, rt.cfg.side) {
+                        if let Some(idx) = hit_test_slot(lx, ly, rt.cached.len(), rt.cfg.scale, rt.side()) {
                             to_reveal = Some(rt.cached[idx].item.path.clone());
                         }
                     }
@@ -977,7 +1050,8 @@ fn wake_worker() {
 }
 
 pub fn start(on_empty_click: Arc<dyn Fn() + Send + Sync>) {
-    if crate::win::WindowManager::passive_qa() {
+    let passive = crate::win::WindowManager::passive_qa();
+    if passive && std::env::var("WOODS_QA_PASSIVE_DOCK").as_deref() != Ok("1") {
         return;
     }
     *OPEN_LAUNCHER_CB.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_empty_click);
@@ -986,7 +1060,7 @@ pub fn start(on_empty_click: Arc<dyn Fn() + Send + Sync>) {
     }
     let _ = std::thread::Builder::new()
         .name("woods-dock".into())
-        .spawn(|| unsafe {
+        .spawn(move || unsafe {
             let hinstance = match GetModuleHandleW(None) {
                 Ok(h) => h,
                 Err(_) => return,
@@ -1013,7 +1087,8 @@ pub fn start(on_empty_click: Arc<dyn Fn() + Send + Sync>) {
             };
             let _ = RegisterClassW(&tip_wc);
 
-            let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let mut ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if passive { ex |= WS_EX_TRANSPARENT; }
             let Ok(hwnd) = CreateWindowExW(
                 ex,
                 w!("WoodsIslandSideDock"),
@@ -1057,6 +1132,7 @@ pub fn start(on_empty_click: Arc<dyn Fn() + Send + Sync>) {
                 last_win_y: 0,
                 last_win_w: 0,
                 last_win_h: 0,
+                position: None,
             };
             runtime.rebuild_icons();
             runtime.paint();
@@ -1156,6 +1232,21 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_keeps_the_dock_on_its_side_when_it_fits_and_moves_when_crowded() {
+        let cfg = DockConfig { side: DockSide::Right, mon_left: -1440, mon_width: 1440,
+            mon_top: 35, mon_height: 910, ..Default::default() };
+        let pill = RECT { left: -98, right: -14, top: 420, bottom: 560 };
+        let slot = dock_position(&cfg, 3, Some(pill)).unwrap();
+        assert_eq!(slot.side, DockSide::Right);
+        let half = dock_layout(3, cfg.scale).1 / 2;
+        assert!(slot.center + half <= pill.top - 12 || slot.center - half >= pill.bottom + 12);
+        assert_eq!(dock_position(&cfg, 10, Some(pill)).unwrap().side, DockSide::Left);
+        let panel = RECT { left: -1440, ..pill };
+        assert!(dock_position(&cfg, 10, Some(panel)).is_none());
+        assert_eq!(dock_position(&cfg, 10, None).unwrap().center, cfg.mon_top + cfg.mon_height / 2);
+    }
 
     #[test]
     fn dock_layout_and_slot_hit_test_stay_aligned() {

@@ -1,7 +1,7 @@
 //! Background cursor, hover passthrough, monitor follow, and fullscreen visibility loop.
 
 use crate::{
-    app_log, capture, commands::capture::capture_cancel, geometry, media, register_hotkeys,
+    app_log, capture, commands::capture::capture_cancel, geometry, media, placement, register_hotkeys,
     settings_is_foreground, update_low_power, visibility, win, AppState, FULLSCREEN_SHORTCUTS,
     HOTKEY_RECORDING_UNTIL, ISLAND_FULLSCREEN, SETTINGS_VERSION,
 };
@@ -37,6 +37,8 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
         let mut allow_edge = false;
         let mut last_cursor_xy: (i32, i32) = (i32::MIN, i32::MIN);
         let mut cursor_still_since = std::time::Instant::now();
+        let mut island_drag = placement::DragRuntime::new();
+        let mut taskbar_refresh = std::time::Instant::now();
 
         loop {
             let tucked = state.is_tucked.load(Ordering::Relaxed);
@@ -55,7 +57,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             } else {
                 25
             };
-            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+            island_drag.wait(sleep_ms);
 
             let hwnd_val = *state.main_hwnd.lock().unwrap();
             let hwnd = match hwnd_val {
@@ -69,6 +71,16 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                 Some(pos) => pos,
                 None => continue,
             };
+            if island_drag.poll(&app, &state, hwnd, (cursor_x, cursor_y)) {
+                continue;
+            }
+            if (cached_settings["positionFlush"] == true ||
+                win::WindowManager::placed_canvas().is_some_and(|canvas| canvas.flush && canvas.clearance > 0.0)) &&
+                taskbar_refresh.elapsed().as_secs() >= 2
+            {
+                taskbar_refresh = std::time::Instant::now();
+                crate::taskbar_placement::request(&app);
+            }
             if (cursor_x, cursor_y) != last_cursor_xy {
                 last_cursor_xy = (cursor_x, cursor_y);
                 cursor_still_since = std::time::Instant::now();
@@ -91,20 +103,26 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             // Cursor touching top 3 pixels near island activates edge unfold
             let canvas_css_w = (win_rect.right - win_rect.left) as f64 / scale;
             let canvas_css_h = (win_rect.bottom - win_rect.top) as f64 / scale;
-            let at_anchor_edge =
-                if matches!(win::WindowManager::resolved_anchor(), "bottom" | "taskbar") {
-                    (canvas_css_h - rel_y as f64).abs() <= 3.0
-                } else {
-                    (-2..=3).contains(&rel_y)
-                };
-            let at_edge =
-                at_anchor_edge && rel_x >= rect.x - 20 && rel_x <= rect.x + rect.w + 20;
+            let anchor_mode = win::WindowManager::resolved_anchor();
+            let near_x = (rect.x - 20..=rect.x + rect.w + 20).contains(&rel_x);
+            let near_y = (rect.y - 20..=rect.y + rect.h + 20).contains(&rel_y);
+            let at_edge = match anchor_mode {
+                "left" => (-2..=3).contains(&rel_x) && near_y,
+                "right" => (canvas_css_w - f64::from(rel_x)).abs() <= 3.0 && near_y,
+                "bottom" | "taskbar" => (canvas_css_h - f64::from(rel_y)).abs() <= 3.0 && near_x,
+                "floating" => near_x && near_y,
+                _ => (-2..=3).contains(&rel_y) && near_x,
+            };
+            let cursor_radius = if win::WindowManager::placed_canvas().is_some() { 115 } else { 150 };
             if !tucked
                 && !hidden
-                && (rel_x as f64) > -150.0
-                && (rel_x as f64) < canvas_css_w + 150.0
-                && (rel_y as f64) > -100.0
-                && (rel_y as f64) < canvas_css_h + 100.0
+                && if win::WindowManager::placed_canvas().is_some() {
+                    (rect.x - cursor_radius..=rect.x + rect.w + cursor_radius).contains(&rel_x)
+                        && (rect.y - cursor_radius..=rect.y + rect.h + cursor_radius).contains(&rel_y)
+                } else {
+                    (rel_x as f64) > -150.0 && (rel_x as f64) < canvas_css_w + 150.0
+                        && (rel_y as f64) > -100.0 && (rel_y as f64) < canvas_css_h + 100.0
+                }
             {
                 if last_near != Some((rel_x, rel_y)) {
                     last_near = Some((rel_x, rel_y));
@@ -116,20 +134,14 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                         [rel_x as f64 - canvas_center, rel_y as f64],
                     );
                 }
-            } else {
-                last_near = None;
+            } else if last_near.take().is_some() {
+                let _ = app.emit_to("main", "cursor:near", Option::<[f64; 2]>::None);
             }
-            if rect.expanded {
-                let down = unsafe {
-                    windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) < 0
-                };
-                if down && !mouse_down && !inside_pill && !win::WindowManager::qa_input_disabled() {
-                    let _ = app.emit_to("main", "outside-click", ());
-                }
-                mouse_down = down;
-            } else {
-                mouse_down = false;
+            let down = placement::primary_pressed();
+            if rect.expanded && down && !mouse_down && !inside_pill && !win::WindowManager::qa_input_disabled() {
+                let _ = app.emit_to("main", "outside-click", ());
             }
+            mouse_down = down;
             let esc_down = unsafe {
                 windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(
                     windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 as i32,
@@ -155,7 +167,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             esc_was_down = esc_down;
 
             let click_through = state.click_through.load(Ordering::Relaxed) && !rect.expanded;
-            let effective_inside = inside_pill && !click_through;
+            let effective_inside = inside_pill && !click_through && !tucked && !hidden;
             win::WindowManager::set_hover_passthrough(!effective_inside);
             if effective_inside != is_hovered {
                 is_hovered = effective_inside;
@@ -204,7 +216,9 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                     let errors = register_hotkeys(&app, settings);
                     *state.hotkey_errors.lock().unwrap() = errors;
                 }
-                let top = if settings["style"] == "capsule" { 8 } else { 0 };
+                let top = if anchor_mode != "top" || win::WindowManager::placed_canvas().is_some() {
+                    rect.y
+                } else if settings["style"] == "capsule" { 8 } else { 0 };
                 let local = visibility::unfolded_bounds(
                     visibility::Bounds {
                         left: rect.x,
@@ -261,9 +275,13 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                     // When allMonitors is enabled without monitorFollowCursor, only switch active
                     // monitor if the user intentionally brings the cursor into the pill zone of another monitor.
                     let anchor_now = win::WindowManager::resolved_anchor();
+                    let saved_placement = win::WindowManager::placed_canvas();
                     let cursor_in_secondary_pill = all_monitors
                         && !rect.expanded
                         && descs.iter().any(|m| {
+                            if saved_placement.is_some() {
+                                return crate::mirror::cursor_on_placed_mirror(&m.name, cursor_x, cursor_y);
+                            }
                             let cx = m.left + m.width / 2;
                             let near_x = (cursor_x - cx).abs() <= 180;
                             let near_y = if anchor_now == "bottom" || anchor_now == "taskbar" {
@@ -329,10 +347,13 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                                 context["fullscreen"] = json!(false);
                             }
                             let key = format!(
-                                "{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}",
+                                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}",
                                 settings["scale"],
                                 settings["monitor"],
                                 settings["positionMode"],
+                                settings["positionX"],
+                                settings["positionY"],
+                                settings["positionFlush"],
                                 target_name,
                                 settings["offsetX"],
                                 settings["underTaskbar"],

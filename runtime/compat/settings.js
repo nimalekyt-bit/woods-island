@@ -15,6 +15,7 @@ import { placePatch } from '../weather/places';
 import { HotkeyRecorder } from '../keyboard/HotkeyRecorder';
 import { AppListPicker } from '../components/AppListPicker';
 import { AiProxySettings } from '../components/AiProxySettings';
+import { IslandPositionSettings } from '../settings/IslandPositionSettings';
 import { SitePermissions } from '../web-ai/SitePermissions';
 import { shortcutBindings } from '../keyboard/shortcuts';
 import { PetLibrarySettings } from '../components/PetLibrarySettings';
@@ -2041,7 +2042,11 @@ function zt() {
             .then(ke)
             .catch(() => ke([])));
       };
-      return (e(), window.addEventListener(`focus`, e), () => window.removeEventListener(`focus`, e));
+      const zones = s('island:placement-zones', () => void r.monitorsList().then(ke).catch(() => {}));
+      return (e(), window.addEventListener(`focus`, e), () => {
+        window.removeEventListener(`focus`, e);
+        void zones.then(unlisten => unlisten());
+      });
     }, []),
     (0, F.useEffect)(() => {
       let cancelled = false;
@@ -2378,8 +2383,11 @@ function zt() {
                       { id: `appearance-through`, label: n(`Сквозной режим`, `Through mode`) },
                     ],
                     onAnchor: jumpAnchor,
-                    stage: (0, U.jsx)(mt, { scene: oe, live: ce, s: e, license: l, onScene: pickScene }),
                     children: [
+                      (0, U.jsxs)(`div`, {
+                        className: `flex flex-col gap-4`,
+                        children: [
+                      (0, U.jsx)(mt, { scene: oe, live: ce, s: e, license: l, onScene: pickScene }),
                       (0, U.jsx)(AppearancePresets, { settings: e, onApply: H, en: n_is_en() }),
                       (0, U.jsxs)(SettingGroup, {
                         id: `appearance-style`,
@@ -2388,6 +2396,7 @@ function zt() {
                           (0, U.jsx)(J, {
                             preview: `idle`,
                             title: n(`Форма острова`, `Island shape`),
+                            hint: n(`Вырез прилегает к краю. Капсулу можно оставить с отступом или переместить в центр экрана.`, `The notch sits flush with an edge. The capsule can have a gap or float on the screen.`),
                             children: (0, U.jsx)(X, {
                               value: e.style,
                               onChange: (e) => H({ style: e }),
@@ -2497,6 +2506,8 @@ function zt() {
                           }),
                         ],
                       }),
+                        ],
+                      }),
                       (0, U.jsxs)(SettingGroup, {
                         id: `appearance-screen`,
                         title: n(`Экран и положение`, `Screen & position`),
@@ -2564,22 +2575,10 @@ function zt() {
                               }),
                             }),
                           (0, U.jsx)(J, {
-                            since: `1.4.4`,
                             stacked: !0,
                             title: n(`Расположение острова на экране`, `Island screen position`),
-                            hint: n(
-                              `Сверху (как вырез), снизу экрана, прямо у панели задач или автоматически (при автоскрытии панели задач)`,
-                              `Top edge, bottom edge, anchored beside the taskbar, or auto-detecting an auto-hidden taskbar`,
-                            ),
-                            children: (0, U.jsx)(X, {
-                              value: e.positionMode || `top`,
-                              onChange: (v) => H({ positionMode: v }),
-                              options: [
-                                { value: `top`, label: n(`Сверху`, `Top`) },
-                                { value: `bottom`, label: n(`Снизу`, `Bottom`) },
-                                { value: `taskbar`, label: n(`Панель задач`, `Taskbar`) },
-                                { value: `auto`, label: n(`Авто`, `Auto`) },
-                              ],
+                            children: (0, U.jsx)(IslandPositionSettings, {
+                              settings: e, monitors: P, en: n_is_en(), onChange: H,
                             }),
                           }),
                           (0, U.jsx)(J, {
@@ -2587,8 +2586,8 @@ function zt() {
                             preview: `idle`,
                             title: n(`Полоска батареи по краю острова`, `Battery edge bar`),
                             hint: n(
-                              `Тонкая светящаяся полоска заряда по верхнему краю пилюли (цвет меняется при зарядке и низком заряде)`,
-                              `A thin glowing battery progress bar along the top edge of the pill`,
+                              `Светящаяся полоска заряда вдоль края пилюли меняет цвет при зарядке и низком заряде`,
+                              `A glowing bar along the pill's edge changes color when charging or low on battery`,
                             ),
                             children: (0, U.jsx)(Y, {
                               value: e.batteryBar === !0,
@@ -2613,8 +2612,8 @@ function zt() {
                             since: `1.4.4`,
                             title: n(`Боковой док быстрого запуска`, `Side quick-launch dock`),
                             hint: n(
-                              `Лёгкая нативная выдвижная панель у края экрана (~2 МБ RAM, без WebView2) с иконками из твоего Лаунчера. Появляется при касании края экрана мышью`,
-                              `Lightweight native slide-out dock at the screen edge (~2 MB RAM, no WebView2) showing your pinned Launcher apps when your cursor touches the edge`,
+                              `Наведи курсор на ручку, чтобы открыть приложения из Лаунчера. Док смещается вдоль края, а если места мало, ручка появляется на другой стороне.`,
+                              `Hover over the handle to open your pinned Launcher apps. The dock moves along the edge and uses the other side if it runs out of space.`,
                             ),
                             children: (0, U.jsx)(Y, {
                               value: e.launcherDock === !0,
@@ -2634,35 +2633,6 @@ function zt() {
                                 ],
                               }),
                             }),
-                          (0, U.jsx)(J, {
-                            since: `1.2.5`,
-                            preview: `idle`,
-                            title: n(`Положение вдоль верхнего края`, `Place along the top edge`),
-                            hint: n(
-                              `0 — посередине; минус — левее, плюс — правее`,
-                              `0 is centered; negative shifts left, positive shifts right`,
-                            ),
-                            children: (0, U.jsxs)(`div`, {
-                              className: `flex items-center gap-2`,
-                              children: [
-                                (0, U.jsx)(QuickResetButton, {
-                                  visible: (e.offsetX ?? 0) !== 0,
-                                  label: n(`Центр`, `Center`),
-                                  title: n(`Вернуть в центр`, `Reset to center`),
-                                  onClick: () => H({ offsetX: 0 }),
-                                }),
-                                (0, U.jsx)(Q, {
-                                  value: e.offsetX ?? 0,
-                                  min: -100,
-                                  max: 100,
-                                  step: 5,
-                                  unit: `%`,
-                                  lazy: !0,
-                                  onChange: (e) => H({ offsetX: e }),
-                                }),
-                              ],
-                            }),
-                          }),
                           (0, U.jsx)(J, {
                             since: `1.2.5`,
                             title: n(

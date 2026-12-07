@@ -52,6 +52,11 @@ impl AnchorMode {
 }
 
 fn find_monitor_taskbar(mon_left: i32, mon_top: i32, mon_right: i32, mon_bottom: i32) -> Option<(RECT, bool)> {
+    let screen = RECT { left: mon_left, top: mon_top, right: mon_right, bottom: mon_bottom };
+    monitor_taskbar(screen).map(|(_, rect, autohide)| (rect, autohide))
+}
+
+pub(crate) fn monitor_taskbar(screen: RECT) -> Option<(HWND, RECT, bool)> {
     use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, IsWindowVisible};
     let mut abd = APPBARDATA {
@@ -63,7 +68,7 @@ fn find_monitor_taskbar(mon_left: i32, mon_top: i32, mon_right: i32, mon_bottom:
 
     struct Search {
         ml: i32, mt: i32, mr: i32, mb: i32,
-        found: Option<RECT>,
+        found: Option<(HWND, RECT)>,
     }
     unsafe extern "system" fn enum_proc(hwnd: HWND, param: LPARAM) -> BOOL {
         let s = &mut *(param.0 as *mut Search);
@@ -84,17 +89,17 @@ fn find_monitor_taskbar(mon_left: i32, mon_top: i32, mon_right: i32, mon_bottom:
             let cx = (r.left + r.right) / 2;
             let cy = (r.top + r.bottom) / 2;
             if cx >= s.ml && cx < s.mr && cy >= s.mt && cy < s.mb {
-                s.found = Some(r);
+                s.found = Some((hwnd, r));
                 return BOOL(0);
             }
         }
         BOOL(1)
     }
-    let mut search = Search { ml: mon_left, mt: mon_top, mr: mon_right, mb: mon_bottom, found: None };
+    let mut search = Search { ml: screen.left, mt: screen.top, mr: screen.right, mb: screen.bottom, found: None };
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM((&mut search as *mut Search) as isize));
     }
-    search.found.map(|r| (r, autohide))
+    search.found.map(|(hwnd, rect)| (hwnd, rect, autohide))
 }
 
 fn resolve_anchor_for_monitor(mode: AnchorMode, mon_top: i32, taskbar: Option<(RECT, bool)>) -> &'static str {
@@ -200,11 +205,13 @@ pub fn track_settings_visibility(window: &tauri::WebviewWindow) -> Result<(), St
 
 static CURRENT_BOUNDS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static VISUAL_BOUNDS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+static CLIP_BOUNDS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 // Physical geometry before transparent attachment overscan; never feeds chat sizing.
 static BASE_CANVAS: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static BOTTOM_CANVAS_LIMIT: Mutex<Option<i32>> = Mutex::new(None);
+static PLACED_CANVAS: Mutex<Option<crate::placement::Canvas>> = Mutex::new(None);
 static CANVAS_OVERSCAN: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
-static ATTACHMENT_INSETS: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+static PAINT_INSETS: Mutex<PaintInsets> = Mutex::new(PaintInsets { left: 0., top: 0., right: 0., bottom: 0., side_preview: 0. });
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 static HOVER_PASSTHROUGH: AtomicBool = AtomicBool::new(true);
 static APPLIED_TRANSPARENT: AtomicBool = AtomicBool::new(false);
@@ -288,8 +295,8 @@ fn scaled_bounds(rect: (i32, i32, i32, i32), scale: f64, width: i32, height: i32
     (left, top, right, bottom)
 }
 
-pub fn safe_visual_inset(value: Option<f64>) -> f64 {
-    value.filter(|value| value.is_finite()).unwrap_or(0.0).clamp(0.0, 128.0)
+pub fn safe_visual_inset(value: Option<f64>, limit: f64) -> f64 {
+    value.filter(|value| value.is_finite()).unwrap_or(0.0).clamp(0.0, limit)
 }
 
 // Reserve enough for the supported 680px expanded/chat pill. Native canvas is
@@ -301,13 +308,21 @@ fn attachment_overscan(right: f64, bottom: f64) -> (f64, f64) {
     (width, height)
 }
 
-fn visual_bounds(hit: (i32, i32, i32, i32), scale: f64, canvas: (i32, i32), right: f64, bottom: f64) -> (i32, i32, i32, i32) {
+#[derive(Clone, Copy, Default)]
+pub struct PaintInsets {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub side_preview: f64,
+}
+
+fn visual_bounds(hit: (i32, i32, i32, i32), scale: f64, canvas: (i32, i32), paint: PaintInsets) -> (i32, i32, i32, i32) {
     let pad = (24.0 * scale).ceil() as i32;
-    let extra_right = (right * scale).ceil() as i32;
-    let extra_bottom = (bottom * scale).ceil() as i32;
-    ((hit.0 - pad).max(0), (hit.1 - pad).max(0),
-        (hit.2 + pad.max(extra_right)).min(canvas.0),
-        (hit.3 + pad.max(extra_bottom)).min(canvas.1))
+    let extra = |inset: f64| pad.max((inset * scale).ceil() as i32);
+    ((hit.0 - extra(paint.left)).max(0), (hit.1 - extra(paint.top)).max(0),
+        (hit.2 + extra(paint.right)).min(canvas.0),
+        (hit.3 + extra(paint.bottom)).min(canvas.1))
 }
 
 pub struct CanvasReport {
@@ -331,6 +346,7 @@ unsafe extern "system" fn island_subclass_proc(
         if let Ok(mut guard) = PAGE_FACTOR.try_lock() { *guard = None; }
         if let Ok(mut guard) = CURRENT_BOUNDS.try_lock() { *guard = None; }
         if let Ok(mut guard) = VISUAL_BOUNDS.try_lock() { *guard = None; }
+        if let Ok(mut guard) = CLIP_BOUNDS.try_lock() { *guard = None; }
         if let Ok(mut guard) = BASE_CANVAS.try_lock() { *guard = None; }
     }
     match msg {
@@ -341,6 +357,7 @@ unsafe extern "system" fn island_subclass_proc(
             if let Ok(mut guard) = PAGE_FACTOR.try_lock() { *guard = None; }
             if let Ok(mut guard) = CURRENT_BOUNDS.try_lock() { *guard = None; }
             if let Ok(mut guard) = VISUAL_BOUNDS.try_lock() { *guard = None; }
+            if let Ok(mut guard) = CLIP_BOUNDS.try_lock() { *guard = None; }
             if let Ok(mut guard) = BASE_CANVAS.try_lock() { *guard = None; }
         }
         0x0219 => { crate::peripherals::request_refresh(); } // WM_DEVICECHANGE
@@ -528,10 +545,15 @@ impl WindowManager {
         *PAGE_FACTOR.lock().unwrap() = None;
         *CURRENT_BOUNDS.lock().unwrap() = None;
         *VISUAL_BOUNDS.lock().unwrap() = None;
+        *CLIP_BOUNDS.lock().unwrap() = None;
     }
 
     pub fn effective_scale(hwnd: HWND) -> f64 {
         PAGE_FACTOR.lock().unwrap().unwrap_or_else(|| Self::scale_factor(hwnd) * *ISLAND_ZOOM.lock().unwrap())
+    }
+
+    pub fn zoom() -> f64 {
+        *ISLAND_ZOOM.lock().unwrap()
     }
 
     pub fn take_dpi_dirty() -> bool {
@@ -555,7 +577,7 @@ impl WindowManager {
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
             let rect = Self::get_window_rect(hwnd).unwrap_or_default();
-            let zoom = *ISLAND_ZOOM.lock().unwrap();
+            let zoom = Self::zoom();
             let page_factor = Self::effective_scale(hwnd);
             let mut capture_affinity = 0u32;
             let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(hwnd, &mut capture_affinity);
@@ -571,6 +593,7 @@ impl WindowManager {
                 "left": rect.left, "top": rect.top,
                 "bounds": *CURRENT_BOUNDS.lock().unwrap(),
                 "visualBounds": *VISUAL_BOUNDS.lock().unwrap(),
+                "clipBounds": *CLIP_BOUNDS.lock().unwrap(),
                 "baseCanvas": *BASE_CANVAS.lock().unwrap(),
                 "canvasOverscan": *CANVAS_OVERSCAN.lock().unwrap(),
                 "through": CLICK_THROUGH.load(Ordering::Relaxed),
@@ -637,12 +660,34 @@ impl WindowManager {
         *RESOLVED_ANCHOR.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub(crate) fn placed_canvas() -> Option<crate::placement::Canvas> {
+        *PLACED_CANVAS.lock().unwrap()
+    }
+
+    pub(crate) fn position_placed_canvas(hwnd: HWND, canvas: crate::placement::Canvas) -> Result<(), String> {
+        let r = canvas.bounds;
+        let width = r.right - r.left;
+        let height = r.bottom - r.top;
+        let next = (r.left, r.top, width, height);
+        let current = Self::get_window_rect(hwnd);
+        if current != Some(r) {
+            unsafe { SetWindowPos(hwnd, HWND_TOPMOST, r.left, r.top, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED) }
+                .map_err(|e| e.to_string())?;
+        }
+        *BASE_CANVAS.lock().unwrap() = Some(next);
+        *PLACED_CANVAS.lock().unwrap() = Some(canvas);
+        *CANVAS_OVERSCAN.lock().unwrap() = (0.0, 0.0);
+        *RESOLVED_ANCHOR.lock().unwrap() = canvas.placement.edge.name();
+        Ok(())
+    }
+
     /// Geometry uses physical pixels; monitor selection is provided by Tauri's real inventory.
     pub fn position_on_monitor(hwnd: HWND, left: i32, top: i32, width: i32, height: i32, scale: f64, zoom: f64, offset_x: i32, below_taskbar: bool, tall: bool) {
         Self::position_on_monitor_anchored(hwnd, left, top, width, height, scale, zoom, offset_x, below_taskbar, tall, "top");
     }
 
     pub fn position_on_monitor_anchored(hwnd: HWND, left: i32, top: i32, width: i32, height: i32, scale: f64, zoom: f64, offset_x: i32, below_taskbar: bool, tall: bool, position_mode: &str) -> &'static str {
+        *PLACED_CANVAS.lock().unwrap() = None;
         unsafe {
             let probe = POINT { x: left + width / 2, y: top + 10.min(height.max(1) / 2) };
             let monitor = MonitorFromPoint(probe, MONITOR_DEFAULTTONEAREST);
@@ -710,6 +755,7 @@ impl WindowManager {
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, final_x, y, total_w, total_h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
             // Reset page factor & visual cache so next report_rect updates cleanly; caller refreshes region immediately.
             *VISUAL_BOUNDS.lock().unwrap() = None;
+            *CLIP_BOUNDS.lock().unwrap() = None;
             *PAGE_FACTOR.lock().unwrap() = None;
             let layout_anchor = if resolved == "taskbar" && taskbar.is_some_and(|(rect, _)| rect.top <= top + 4) {
                 "top"
@@ -894,25 +940,20 @@ impl WindowManager {
     pub fn update_island_region(hwnd: HWND, rect: Option<(i32, i32, i32, i32)>) {
         // Geometry-only changes may not produce another DOM rectangle report.
         // Preserve the current attachment paint when moving or resizing the window.
-        let (right, bottom) = *ATTACHMENT_INSETS.lock().unwrap();
-        Self::update_island_region_with_insets(hwnd, rect, right, bottom);
-    }
-
-    /// Enlarge only the painted surface. HTCLIENT continues to use CURRENT_BOUNDS.
-    pub fn update_island_region_with_insets(hwnd: HWND, rect: Option<(i32, i32, i32, i32)>, right: f64, bottom: f64) {
-        Self::update_island_region_ex(hwnd, rect, right, bottom, true);
+        let insets = *PAINT_INSETS.lock().unwrap();
+        Self::update_island_region_ex(hwnd, rect, insets, true);
     }
 
     pub fn refresh_pill_region(hwnd: HWND, rect: (i32, i32, i32, i32)) {
-        let (right, bottom) = *ATTACHMENT_INSETS.lock().unwrap();
-        Self::update_island_region_ex(hwnd, Some(rect), right, bottom, false);
+        let insets = *PAINT_INSETS.lock().unwrap();
+        Self::update_island_region_ex(hwnd, Some(rect), insets, false);
     }
 
     /// During active open/close/tab animations, allow_shrink=false keeps the existing
     /// larger DWM clip region until the spring settles — avoiding 60Hz SetWindowRgn stalls
     /// while CURRENT_BOUNDS still updates HTCLIENT hit-testing immediately.
-    pub fn update_island_region_ex(hwnd: HWND, rect: Option<(i32, i32, i32, i32)>, right: f64, bottom: f64, allow_shrink: bool) {
-        *ATTACHMENT_INSETS.lock().unwrap() = (right, bottom);
+    pub fn update_island_region_ex(hwnd: HWND, rect: Option<(i32, i32, i32, i32)>, insets: PaintInsets, allow_shrink: bool) {
+        *PAINT_INSETS.lock().unwrap() = insets;
         unsafe {
             let mut client = RECT::default();
             if GetClientRect(hwnd, &mut client).is_err() { return; }
@@ -924,44 +965,48 @@ impl WindowManager {
                 }
                 None => None,
             };
-            let visual = next.map(|hit| visual_bounds(hit, scale, (client.right.max(0), client.bottom.max(0)), right, bottom));
+            let surface = (client.right.max(0), client.bottom.max(0));
+            let visual = next.map(|hit| visual_bounds(hit, scale, surface, insets));
             crate::audio::set_spectrum_rendered(visual.is_some_and(|(left,top,right,bottom)|right>left&&bottom>top));
-            let mut bounds = CURRENT_BOUNDS.lock().unwrap();
-            let mut painted = VISUAL_BOUNDS.lock().unwrap();
-            let bounds_changed = *bounds != next;
-            *bounds = next;
-            let region_needs_update = match (*painted, visual) {
-                (a, b) if a == b => false,
-                (Some((ol, ot, or_, ob)), Some((nl, nt, nr, nb))) if !allow_shrink => {
-                    nl < ol || nt < ot || nr > or_ || nb > ob
-                }
-                _ => true,
-            };
-            if !region_needs_update {
-                if bounds_changed {
-                    let current_visual = *painted;
-                    drop(bounds);
-                    drop(painted);
-                    crate::mirror::notify_bounds(current_visual, next.map_or(0, |hit| hit.3 - hit.1));
-                }
-                return;
+            let placement = Self::placed_canvas();
+            let placed = placement.is_some();
+            // A transient track card belongs to the live window's clip only.
+            let mut clip_insets = insets;
+            match placement.map(|canvas| canvas.placement.edge) {
+                Some(crate::placement::Edge::Left) => clip_insets.right = insets.right.max(insets.side_preview),
+                Some(crate::placement::Edge::Right) => clip_insets.left = insets.left.max(insets.side_preview),
+                _ => {}
             }
-            let effective_visual = match (*painted, visual) {
+            // While a placed pill moves, let DirectComposition paint ahead of the
+            // sampled hitbox. Hit-testing and the mirror still use the measured pill.
+            let reservation = if placed && !allow_shrink {
+                visual.map(|_| (0, 0, client.right, client.bottom))
+            } else {
+                next.map(|hit| visual_bounds(hit, scale, surface, clip_insets))
+            };
+            let mut applied = CLIP_BOUNDS.lock().unwrap();
+            let clip = match (*applied, reservation) {
                 (Some((ol, ot, or_, ob)), Some((nl, nt, nr, nb))) if !allow_shrink => {
                     Some((ol.min(nl), ot.min(nt), or_.max(nr), ob.max(nb)))
                 }
-                _ => visual,
+                _ => reservation,
             };
-            *painted = effective_visual;
-            drop(bounds);
-            drop(painted);
-            let region = match effective_visual {
-                Some((left,top,right,bottom)) => CreateRectRgn(left,top,right,bottom),
-                None => CreateRectRgn(0,0,0,0),
-            };
-            // bRedraw=false: DirectComposition/WebView2 composites asynchronously without synchronous GDI stalls.
-            if SetWindowRgn(hwnd, region, false) == 0 {let _ = DeleteObject(region);}
-            crate::mirror::notify_bounds(effective_visual, next.map_or(0, |hit| hit.3 - hit.1));
+            let region_changed = std::mem::replace(&mut *applied, clip) != clip;
+            drop(applied);
+            let effective_visual = if placed { visual } else { clip };
+            let bounds_changed = std::mem::replace(&mut *CURRENT_BOUNDS.lock().unwrap(), next) != next;
+            let visual_changed = std::mem::replace(&mut *VISUAL_BOUNDS.lock().unwrap(), effective_visual) != effective_visual;
+            if region_changed {
+                let region = match clip {
+                    Some((left, top, right, bottom)) => CreateRectRgn(left, top, right, bottom),
+                    None => CreateRectRgn(0, 0, 0, 0),
+                };
+                // Let DirectComposition repaint asynchronously.
+                if SetWindowRgn(hwnd, region, false) == 0 { let _ = DeleteObject(region); }
+            }
+            if bounds_changed || visual_changed {
+                crate::mirror::notify_bounds(effective_visual, next);
+            }
         }
     }
 
@@ -971,6 +1016,18 @@ impl WindowManager {
 
     pub fn hit_bounds() -> Option<(i32, i32, i32, i32)> {
         *CURRENT_BOUNDS.lock().unwrap()
+    }
+
+    pub fn screen_pill_bounds(hwnd: HWND) -> Option<RECT> {
+        if hwnd.0.is_null() || !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) }.as_bool() {
+            return None;
+        }
+        let window = Self::get_window_rect(hwnd)?;
+        let (left, top, right, bottom) = Self::hit_bounds()?;
+        (right > left && bottom > top).then_some(RECT {
+            left: window.left + left, top: window.top + top,
+            right: window.left + right, bottom: window.top + bottom,
+        })
     }
 
     pub fn hit_height() -> i32 {
@@ -990,6 +1047,14 @@ impl WindowManager {
     /// center is preserved; the returned shift also covers the first pre-resize report.
     pub fn ensure_attachment_canvas(hwnd: HWND, right: f64, bottom: f64, settling: bool) -> CanvasReport {
         let scale = Self::effective_scale(hwnd);
+        if let Some(canvas) = Self::placed_canvas() {
+            return CanvasReport {
+                shift_x: 0.0,
+                layout_height: f64::from(canvas.bounds.bottom - canvas.bounds.top) / scale,
+                overscan_width: 0.0,
+                overscan_bottom: 0.0,
+            };
+        }
         let mut desired = attachment_overscan(right, bottom);
         if !settling {
             let previous = *CANVAS_OVERSCAN.lock().unwrap();
@@ -1008,6 +1073,7 @@ impl WindowManager {
                 if SetWindowPos(hwnd, HWND_TOPMOST, base.0 - (width - base.2) / 2, base.1, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED).is_ok() {
                     shift_x = (width - client.right) as f64 / scale / 2.0;
                     *VISUAL_BOUNDS.lock().unwrap() = None;
+                    *CLIP_BOUNDS.lock().unwrap() = None;
                 }
             }
             *CANVAS_OVERSCAN.lock().unwrap() = desired;
@@ -1121,11 +1187,12 @@ mod tests {
 
     #[test]
     fn attachment_values_are_optional_finite_and_bounded() {
-        assert_eq!(safe_visual_inset(None), 0.0);
-        assert_eq!(safe_visual_inset(Some(f64::NAN)), 0.0);
-        assert_eq!(safe_visual_inset(Some(f64::INFINITY)), 0.0);
-        assert_eq!(safe_visual_inset(Some(-20.0)), 0.0);
-        assert_eq!(safe_visual_inset(Some(1000.0)), 128.0);
+        assert_eq!(safe_visual_inset(None, 128.0), 0.0);
+        assert_eq!(safe_visual_inset(Some(f64::NAN), 128.0), 0.0);
+        assert_eq!(safe_visual_inset(Some(f64::INFINITY), 128.0), 0.0);
+        assert_eq!(safe_visual_inset(Some(-20.0), 128.0), 0.0);
+        assert_eq!(safe_visual_inset(Some(1000.0), 128.0), 128.0);
+        assert_eq!(safe_visual_inset(Some(294.0), 320.0), 294.0);
         assert_eq!(attachment_overscan(0.0, 0.0), (0.0, 0.0));
         assert_eq!(attachment_overscan(0.0, 38.0), (0.0, 0.0));
         assert_eq!(attachment_overscan(68.0, 56.0), (56.0, 6.0));
@@ -1141,7 +1208,7 @@ mod tests {
                 let css_hit = ((x - 4.0) as i32, 0, (x + pill_width + 4.0) as i32, (top + pill_height + 6.0) as i32);
                 let hit = scaled_bounds(css_hit, scale, canvas.0, canvas.1);
                 let original_hit = hit;
-                let visual = visual_bounds(hit, scale, canvas, 68.0, 56.0);
+                let visual = visual_bounds(hit, scale, canvas, super::PaintInsets { right: 68.0, bottom: 56.0, ..Default::default() });
                 assert_eq!(hit, original_hit);
                 assert_eq!(hit.2 - hit.0, ((pill_width + 8.0) * scale) as i32);
                 // Actual tail renderer: anchor=(pillRight-60,pillBottom-30).
