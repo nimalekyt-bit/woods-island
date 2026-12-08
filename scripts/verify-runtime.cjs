@@ -3670,7 +3670,8 @@ async function quit(client) {
     const measure = `(() => {
       const pill=document.querySelector('[data-island]'), box=pill.getBoundingClientRect();
       const peek=pill.querySelector('[data-compact-peek]');
-      return {x:box.x,y:box.y,w:box.width,h:box.height,kind:peek?.dataset.compactPeek,notice:peek?.innerText};
+      return {x:box.x,y:box.y,w:box.width,h:box.height,kind:peek?.dataset.compactPeek,
+        notice:peek?.innerText,iconPath:peek?.querySelector('svg path')?.getAttribute('d')};
     })()`;
     const fixtures = [
       {kind:'layout',code:'EN'}, {kind:'volume',level:.72,muted:false},
@@ -3678,6 +3679,7 @@ async function quit(client) {
       {kind:'done',compactLabel:'Through',compactDetail:'Alt+Space',label:'Clicks go through the island · back: Alt+Space'},
       {kind:'notification',note:{app:'Calendar',title:'Meeting: a long notification stays inside the pill',body:'With two lines'}},
       {kind:'timer',timer:{label:'Long kitchen timer'},label:'Long kitchen timer'},
+      {kind:'peripheralEvent',event:'low',device:{id:'qa-compact-mouse',name:'DAREU A950 Air V3',kind:'mouse',transport:'usb',percent:15}},
       {kind:'download',file:{name:'A very long download name.zip',size:789,title:'Downloaded',path:'C:\\Downloads\\test-fixture.zip'}},
     ];
     const clear = () => main.evaluate(`import('/assets/runtime-debug.js').then(({ot}) => {
@@ -3708,6 +3710,10 @@ async function quit(client) {
           const live=await main.evaluate(measure);
           assert(Math.abs(live.w-idle.w)<=1 && Math.abs(live.h-idle.h)<=1,JSON.stringify({mode,peek:peek.kind,idle,live}));
           assert(live.notice?.trim(),'The preview provides a readable label');
+          if (peek.kind === 'peripheralEvent') {
+            assert.match(live.notice,/15%/,'A mouse alert keeps the reported battery level');
+            assert.equal(live.iconPath,'M12 6v4','A compact mouse alert draws the mouse wheel');
+          }
         }
         const {x:px,y:py,w,h}=await main.evaluate(measure);
         for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])

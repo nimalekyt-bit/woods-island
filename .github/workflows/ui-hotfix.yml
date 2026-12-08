@@ -1,0 +1,101 @@
+name: Publish interface patch
+on:
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: Installed stable version
+        required: true
+        type: string
+      source_revision:
+        description: Full commit SHA with changes under runtime/
+        required: true
+        type: string
+      revision:
+        description: Next patch revision for this installed version
+        required: true
+        type: string
+      publish:
+        description: Sign and publish to the interface patch feed
+        default: false
+        type: boolean
+permissions:
+  contents: write
+concurrency:
+  group: woods-island-ui-patch-feed
+  cancel-in-progress: false
+jobs:
+  patch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      WOODS_PATCH_VERSION: ${{ inputs.base_version }}
+      WOODS_PATCH_SOURCE: ${{ inputs.source_revision }}
+      WOODS_PATCH_REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the patch source against the installed release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:WOODS_PATCH_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+              $env:WOODS_PATCH_SOURCE -notmatch '^[a-f0-9]{40}$' -or
+              $env:WOODS_PATCH_REVISION -notmatch '^[1-9][0-9]*$') { throw 'Invalid interface patch identifiers' }
+          $tag = 'v'+$env:WOODS_PATCH_VERSION
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.isDraft -or $release.isPrerelease -or $release.assets.name -notcontains 'website-release.json') {
+            throw 'The base must be an accepted stable release'
+          }
+          git merge-base --is-ancestor $tag $env:WOODS_PATCH_SOURCE
+          if ($LASTEXITCODE -ne 0) { throw 'The patch source must descend from the installed release' }
+          $paths = @(git diff --no-renames --name-only $tag $env:WOODS_PATCH_SOURCE)
+          if ($LASTEXITCODE -ne 0 -or !$paths.Count -or @($paths | Where-Object { $_ -notlike 'runtime/*' }).Count) {
+            throw 'Interface patches may only change runtime files'
+          }
+          git checkout --detach $env:WOODS_PATCH_SOURCE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-commit-owners.mjs $env:WOODS_PATCH_SOURCE
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build and verify the interface
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test:unit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-reliability-ui.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-Content -LiteralPath dist/runtime-manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $env:WOODS_PATCH_VERSION) { throw 'Patch and release versions differ' }
+          New-Item -ItemType Directory -Path dist-publish/ui -Force | Out-Null
+          Compress-Archive -Path dist/* -DestinationPath dist-publish/ui/runtime.zip
+          if ((Get-Item -LiteralPath dist-publish/ui/runtime.zip).Length -gt 8MB) { throw 'Patch exceeds the download limit' }
+      - name: Sign and publish the verified interface
+        if: inputs.publish
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          node scripts/package-ui-patch.mjs $env:WOODS_PATCH_VERSION $env:WOODS_PATCH_REVISION dist-publish/ui/runtime.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/publish-ui-patch.mjs dist-publish/ui
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: woods-island-interface-build
+          path: dist-publish/ui/runtime.zip
+          if-no-files-found: error
+          retention-days: 7

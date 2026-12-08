@@ -331,6 +331,21 @@ jobs:
           $manifest=Join-Path $setup[0].DirectoryName 'latest.json'
           & dist-build-extras/verify-update-package.exe $manifest $setup[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify signing and loading of the real interface bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        shell: pwsh
+        run: |
+          $version=(Get-Content package.json -Raw | ConvertFrom-Json).version
+          $fixture=Join-Path $env:RUNNER_TEMP ('woods-interface-bundle-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $archive=Join-Path $fixture 'runtime.zip'
+          Compress-Archive -Path dist/* -DestinationPath $archive
+          node scripts/package-ui-patch.mjs $version 1 $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dist-build-extras/verify-update-package.exe --ui-patch (Join-Path $fixture 'latest.json') $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload installer payload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -379,15 +394,15 @@ jobs:
           }
           $previousRoot=Join-Path $env:RUNNER_TEMP ('woods-previous-release-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $previousRoot | Out-Null
-          $previousVersion='1.4.5'
+          $previousVersion='1.4.6'
           $setupName="Woods-Island-$previousVersion-windows-x64-Setup.exe"
           $portableName="Woods-Island-$previousVersion-windows-x64-portable.zip"
           gh release download "v$previousVersion" --repo $env:GITHUB_REPOSITORY --pattern $setupName --pattern $portableName --dir $previousRoot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $previousSetup=Join-Path $previousRoot $setupName
           $previousPortable=Join-Path $previousRoot $portableName
-          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '5e3c94fb04f4b7f5b0bfaf78fcfd67aaacbdea6dfed2155d87224c50e192c23e') { throw "Previous Setup differs from the accepted public $previousVersion bytes" }
-          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '404991a0da8f36cba1835c0223adf4616f74081022bc3429f2305ca49527ad05') { throw "Previous portable differs from the accepted public $previousVersion bytes" }
+          if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '309b1b8ae44f768c03fe5fe8de579f6cd45dc9bb46ac2f9f7f2ac0d40cc3359a') { throw "Previous Setup differs from the accepted public $previousVersion bytes" }
+          if ((Get-FileHash -LiteralPath $previousPortable -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7c18929cb5b12b9c5f5df09f67f007d1013dd9cf216e38f0ff386dcdf006a7c5') { throw "Previous portable differs from the accepted public $previousVersion bytes" }
           $portableRoot=Join-Path $previousRoot 'portable'
           Expand-Archive -LiteralPath $previousPortable -DestinationPath $portableRoot
           $previousExe=@(Get-ChildItem -LiteralPath $portableRoot -Recurse -File -Filter 'woods-island.exe')

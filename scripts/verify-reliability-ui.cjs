@@ -30,8 +30,10 @@ let browser,server;
    window.calls=[];window.saved={...defaults,language:lang,onboardingCompleted:false,hotkeyToggle:'Alt+I',hotkeyPalette:'Ctrl+Space',uploadService:'imgbb'};
    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
    window.updateFixture={status:'ready',version:'1.3.2',downloaded:100,total:100,canInstall:true,error:null,reason:null};
+   window.patchFixture={supported:true,available:3};
    const emit=(event,payload)=>{for(const item of subscriptions.values())if(item.event===event)callbacks.get(item.handler)?.({event,payload});};
    window.setUpdate=value=>{window.updateFixture={...window.updateFixture,...value};emit('update:state',window.updateFixture);};
+   window.setPatch=value=>{window.patchFixture={...window.patchFixture,...value};emit('ui-patch:state',window.patchFixture);};
    window.setLegacyLicense=()=>emit('license:changed',{pro:false,source:'expired',trialDaysLeft:0});
    window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'settings'},currentWebview:{label:'settings'}},
     transformCallback:callback=>{const id=next++;callbacks.set(id,callback);return id;},unregisterCallback:id=>callbacks.delete(id),
@@ -56,6 +58,9 @@ let browser,server;
      if(['settings_target','runs_as_admin','news_get'].includes(command))return null;
      if(['obs_password_status','ai_key_status','stt_key_status','prtsc_taken','notifications_access','upload_key_status'].includes(command))return false;
      if(command==='update_status')return window.updateFixture;
+     if(command==='ui_patch_status')return window.patchFixture;
+     if(command==='ui_patch_download'){window.setPatch({available:null,pending:3});return true;}
+     if(command==='ui_patch_fallback'){window.setPatch({pending:null,rejected:3});return true;}
      if(command==='update_install'){window.setUpdate({status:'installing'});return true;}
      if(command==='update_check'){window.setUpdate({status:'upToDate',version:null});return null;}
      if(command==='update_download'){window.setUpdate({status:'downloading',downloaded:25,total:100});return true;}
@@ -101,8 +106,23 @@ let browser,server;
   await page.locator('[data-nav=updates]').click();await page.locator('[data-update-settings]').waitFor();
   await page.getByRole('button',{name:pick('Установить','Install update'),exact:true}).waitFor();
   assert.equal(await page.locator('[data-update-settings] input[type=checkbox]').count(),0);
-  assert.equal(await page.locator('[data-update-settings] [role=switch]').count(),2);
+  assert.equal(await page.locator('[data-update-settings] [role=switch]').count(),3);
+  const installOnQuit=page.getByRole('switch',{name:pick('Устанавливать при выходе','Install on quit'),exact:true});
+  assert.equal(await installOnQuit.getAttribute('aria-checked'),'false');
+  await installOnQuit.click();
+  await page.waitForFunction(()=>window.saved.autoInstallUpdates===true);
   await screenshot('updates-ready');
+  await page.getByRole('button',{name:pick('Скачать патч','Download patch'),exact:true}).click();
+  assert.match(await page.locator('[data-ui-patch-status] [role=status]').innerText(),/3/);
+  await page.getByRole('button',{name:pick('Вернуть встроенный','Restore built-in'),exact:true}).click();
+  await page.waitForFunction(()=>window.patchFixture.rejected===3);
+  await page.evaluate(()=>window.setUpdate({policy:{notice:'required',requirement:{
+    minimumVersion:'1.4.8',deadline:2100000000,reason:{ru:'Требуется новый протокол',en:'New protocol required'},
+  }}}));
+  const required=page.locator('[data-required-update]');
+  assert.match(await required.innerText(),/1\.4\.8/);
+  assert.ok((await required.innerText()).includes(pick('Требуется новый протокол','New protocol required')));
+  await page.evaluate(()=>window.setUpdate({policy:null}));
   await page.evaluate(()=>window.setUpdate({status:'downloading',downloaded:25,total:100}));
   await page.getByRole('progressbar').waitFor();assert.equal(await page.getByRole('progressbar').getAttribute('value'),'25');
   await screenshot('updates-downloading');
@@ -115,6 +135,7 @@ let browser,server;
   assert.equal(await page.getByRole('button',{name:pick('Скачать обновление','Download update'),exact:true}).count(),0);
   const automatic=page.getByRole('switch',{name:pick('Скачивать автоматически','Download automatically'),exact:true});
   assert.equal(await automatic.isDisabled(),true);assert.equal(await automatic.getAttribute('aria-checked'),'false');
+  assert.equal(await installOnQuit.isDisabled(),true);assert.equal(await installOnQuit.getAttribute('aria-checked'),'false');
   await screenshot('updates-portable');
   await page.locator('[data-nav=weather]').click();
   await page.getByRole('button',{name:pick('Указать вручную','Set manually'),exact:true}).click();

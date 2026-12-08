@@ -2,6 +2,10 @@ node_modules/
 /.qa-temp/
 /docs/*
 !/docs/peripheral-support.md
+!/docs/ISLAND_GAP_PLAN.md
+!/docs/V144_QA_FIXES.md
+!/docs/V144_VISUAL_QA.md
+!/docs/V144_CHANGES.md
 dist/
 dist-prototype/
 dist-portable/

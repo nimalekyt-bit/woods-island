@@ -59,6 +59,9 @@ pub async fn fetch(version: &str, name: &str, lang: &str) -> Result<Vec<u8>, Str
             return Ok(cached);
         }
     }
+    if crate::update_policy::requires_update(crate::update_policy::Service::ReleaseClips) {
+        return Err("updateRequired".into());
+    }
     let client = reqwest::Client::builder()
         .user_agent(format!("WoodsIsland/{}", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(8))

@@ -34,7 +34,7 @@ pub(crate) fn setup(app: &AppHandle, state: Arc<AppState>) {
         .unwrap_or("auto")
         .to_owned();
     let en = lang == "en";
-    let t = |ru: &'static str, english: &'static str| if en { english } else { ru };
+    let t = move |ru: &'static str, english: &'static str| if en { english } else { ru };
     let Ok(open_item) =
         MenuItemBuilder::with_id("open", t("Открыть остров", "Open the island")).build(app)
     else {
@@ -63,6 +63,11 @@ pub(crate) fn setup(app: &AppHandle, state: Arc<AppState>) {
     else {
         return;
     };
+    let Ok(restore_ui_item) =
+        MenuItemBuilder::with_id("restore-ui", t("Вернуть встроенный интерфейс", "Restore built-in interface")).build(app)
+    else {
+        return;
+    };
     let Ok(quit_item) = MenuItemBuilder::with_id("quit", t("Выход", "Quit")).build(app) else {
         return;
     };
@@ -71,6 +76,7 @@ pub(crate) fn setup(app: &AppHandle, state: Arc<AppState>) {
         .item(&through_item)
         .item(&settings_item)
         .item(&updates_item)
+        .item(&restore_ui_item)
         .separator()
         .item(&restart_item)
         .item(&quit_item)
@@ -152,9 +158,14 @@ pub(crate) fn setup(app: &AppHandle, state: Arc<AppState>) {
             "restart" => {
                 let _ = restart_island(app.clone());
             }
+            "restore-ui" => {
+                if crate::ui_patches::fallback(app) == Ok(true) {
+                    let _ = app.emit("island:note", t("Встроенный интерфейс вернётся при перезапуске", "The built-in interface will return on restart"));
+                }
+            }
             "quit" => {
-                finalize_background(app);
-                app.exit(0);
+                let auto_install = menu_state.settings.lock().unwrap()["autoInstallUpdates"] == true;
+                crate::updates::quit(app.clone(), auto_install);
             }
             _ => {}
         })

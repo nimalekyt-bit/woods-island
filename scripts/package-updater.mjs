@@ -1,10 +1,10 @@
 // Signs the already-accepted installer. The private key is supplied by the release environment.
 import { readFile, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { dirname, basename, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateContent } from './release-contract.mjs';
+import { releasePolicy, signedDocument, signFile } from './sign-update-document.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const installer = resolve(process.argv[2] || 'missing-installer');
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
@@ -19,11 +19,7 @@ const bytes = await readFile(installer);
 const sha256 = createHash('sha256').update(bytes).digest('hex');
 if (manifest.version !== version || manifest.installer.sha256 !== sha256 || manifest.installer.bytes !== bytes.length)
   throw Error('Installer does not match its accepted packaging manifest');
-if (!process.env.TAURI_SIGNING_PRIVATE_KEY && !process.env.TAURI_SIGNING_PRIVATE_KEY_PATH)
-  throw Error('Release signing key is not configured');
-const sign = spawnSync(process.execPath, [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'signer', 'sign', '--app-version', version, installer],
-  { cwd: root, env: process.env, windowsHide: true, encoding: 'utf8' });
-if (sign.error || sign.status !== 0) throw Error('Installer signing failed; no update manifest was published');
+signFile(version, installer);
 const signature = (await readFile(`${installer}.sig`, 'utf8')).trim();
 if (!signature || (await stat(`${installer}.sig`)).size > 4096) throw Error('Unexpected signature file');
 const signedText = Buffer.from(signature, 'base64').toString('utf8');
@@ -40,5 +36,6 @@ const update = {
     signature, url: `https://github.com/nimalekyt-bit/woods-island/releases/download/v${version}/${name}`,
   } },
 };
+update.woods_policy = await signedDocument(version, join(dirname(installer), 'update-policy.json'), await releasePolicy(version));
 await writeFile(join(dirname(installer), 'latest.json'), JSON.stringify(update, null, 2) + '\n');
 console.log(`Signed update manifest prepared for ${version}; installer SHA256 ${sha256}`);

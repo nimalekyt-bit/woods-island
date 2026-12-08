@@ -3,18 +3,44 @@ export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'r
 export interface UpdateState {
   status: UpdatePhase; version: string | null; downloaded: number; total: number | null;
   error: string | null; canInstall: boolean; reason: string | null;
+  requirement?: { minimumVersion: string; deadline: number; reason: { ru: string; en: string } };
 }
 export const INITIAL_UPDATE: UpdateState = { status: 'idle', version: null, downloaded: 0, total: null, error: null, canInstall: false, reason: null };
 const phases = new Set<UpdatePhase>(['idle', 'checking', 'available', 'downloading', 'ready', 'installing', 'upToDate', 'error']);
 export function updateState(value: unknown): UpdateState {
   const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const amount = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0;
+  const policy = data.policy as { requirement?: Partial<NonNullable<UpdateState['requirement']>> } | undefined;
+  const requirement = policy?.requirement;
   return {
     status: phases.has(data.status as UpdatePhase) ? data.status as UpdatePhase : 'idle',
     version: typeof data.version === 'string' ? data.version : null,
     downloaded: amount(data.downloaded), total: typeof data.total === 'number' && data.total > 0 ? amount(data.total) || null : null,
     error: typeof data.error === 'string' ? data.error : null,
     canInstall: data.canInstall === true, reason: typeof data.reason === 'string' ? data.reason : null,
+    ...(typeof requirement?.minimumVersion === 'string' && typeof requirement.deadline === 'number' &&
+      Number.isInteger(requirement.deadline) && 1_600_000_000 <= requirement.deadline && requirement.deadline <= 4_102_444_800 &&
+      typeof requirement.reason?.ru === 'string' &&
+      typeof requirement.reason.en === 'string' && { requirement: {
+        minimumVersion: requirement.minimumVersion, deadline: requirement.deadline, reason: requirement.reason,
+      }}),
+  };
+}
+export interface UiPatchState {
+  supported: boolean;
+  active: number | null;
+  pending: number | null;
+  rejected: number | null;
+  available: number | null;
+  error: string | null;
+}
+export function uiPatchState(value: unknown): UiPatchState {
+  const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const revision = (input: unknown) => typeof input === 'number' && Number.isSafeInteger(input) && input > 0 ? input : null;
+  return {
+    supported: data.supported === true, active: revision(data.active), pending: revision(data.pending),
+    rejected: revision(data.rejected), available: revision(data.available),
+    error: typeof data.error === 'string' ? data.error : null,
   };
 }
 export function updateProgress(state: UpdateState): number | null {
@@ -71,6 +97,7 @@ export const updateErrors: Record<string, [string, string]> = {
   checkFirst: ['Сначала проверь наличие новой версии.', 'Check for a new version first.'],
   downloadFirst: ['Сначала скачай обновление и дождись проверки.', 'Download the update and wait for verification first.'],
   installFailed: ['Не удалось запустить установку. Закрой запись и попробуй ещё раз.', 'Installation could not start. Finish recording and try again.'],
+  activeWork: ['Заверши запись, захват или диктовку перед установкой.', 'Finish recording, capture or dictation before installing.'],
   busy: ['Уже выполняется другая операция с обновлением.', 'Another update operation is already in progress.'],
   cancelled: ['Загрузка отменена. Текущая версия продолжает работать.', 'Download cancelled. Your current version keeps running.'],
 };

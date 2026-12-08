@@ -36,6 +36,9 @@ pub mod win;
 mod visibility;
 pub mod pets;
 pub mod updates;
+mod update_signing;
+mod update_policy;
+mod ui_patches;
 pub mod watchdog;
 pub mod phone;
 pub mod snow_surface;
@@ -360,6 +363,7 @@ fn default_settings() -> Value {
     "downloadsTorrents": false,
     "checkUpdates": true,
     "autoDownloadUpdates": true,
+    "autoInstallUpdates": false,
     "onboardingCompleted": false,
     "reducedMotion": "auto",
     "weatherTimezone": "",
@@ -455,10 +459,12 @@ fn report_island_rect(
     attachment_left: Option<f64>,
     attachment_top: Option<f64>,
     side_preview: Option<f64>,
+    webview: tauri::Webview,
     app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Value {
     if placement::dragging() || ![x,y,w,h].iter().all(|v|v.is_finite()) || w<0.0 || h<0.0 { return Value::Null; }
+    if webview.label() == "main" && w > 0.0 && h > 0.0 { ui_patches::mark_ready(); }
     let right = win::safe_visual_inset(attachment_right, 128.0);
     let bottom = win::safe_visual_inset(attachment_bottom, 128.0);
     let insets = win::PaintInsets {
@@ -1116,10 +1122,10 @@ fn open_captures(kind:Option<String>,state:tauri::State<'_, Arc<AppState>>)->Res
 fn run_shell(shell:Option<String>,command:Option<String>)->Result<bool,String>{system::run_shell(&shell.unwrap_or_default(),&command.ok_or("Command is required")?).map(|_|true)}
 
 #[tauri::command]
-fn quit(app: AppHandle) {
+fn quit(app: AppHandle, state: tauri::State<'_, Arc<AppState>>) {
     app_log("quit command invoked by frontend!");
-    finalize_background(&app);
-    app.exit(0);
+    let auto_install = state.settings.lock().unwrap()["autoInstallUpdates"] == true;
+    updates::quit(app, auto_install);
 }
 
 #[tauri::command]
@@ -1135,7 +1141,10 @@ fn restart_island(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-async fn update_check(app:AppHandle)->Result<Option<Value>,String>{updates::check(app).await}
+async fn update_check(app:AppHandle)->Result<Option<Value>,String> {
+    let (release, ()) = tokio::join!(updates::check(app.clone()), ui_patches::check(&app, false));
+    release
+}
 
 fn start_update_monitor(app: AppHandle, state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
@@ -1144,14 +1153,21 @@ fn start_update_monitor(app: AppHandle, state: Arc<AppState>) {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         loop {
             if state.settings.lock().unwrap()["checkUpdates"].as_bool().unwrap_or(true) {
-                match update_check(app.clone()).await {
-                    Ok(Some(_)) => {
-                        let download=state.settings.lock().unwrap()["autoDownloadUpdates"].as_bool().unwrap_or(true);
-                        if download && updates::status()["canInstall"]==true && updates::status()["status"]=="available" { let _=updates::download(app.clone()).await; }
+                let download = state.settings.lock().unwrap()["autoDownloadUpdates"].as_bool().unwrap_or(true);
+                let full_update = async {
+                    match updates::check(app.clone()).await {
+                        Ok(Some(_)) => {
+                            let still_enabled = state.settings.lock().unwrap()["autoDownloadUpdates"] != false;
+                            let status = updates::status();
+                            if download && still_enabled && status["canInstall"] == true && status["status"] == "available" {
+                                let _ = updates::download(app.clone()).await;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => app_log(&format!("Update check: {error}")),
                     }
-                    Ok(None) => {}
-                    Err(error) => app_log(&format!("Update check: {error}")),
-                }
+                };
+                tokio::join!(full_update, ui_patches::check(&app, download));
             }
             tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
         }
@@ -1170,6 +1186,12 @@ async fn update_status(app:AppHandle)->Value{
 async fn update_download(app:AppHandle)->Result<bool,String>{updates::download(app).await}
 #[tauri::command]
 fn update_cancel()->bool{updates::cancel()}
+#[tauri::command]
+fn ui_patch_status()->Value{ui_patches::status()}
+#[tauri::command]
+async fn ui_patch_download(app:AppHandle)->Result<bool,String>{ui_patches::download(&app).await}
+#[tauri::command]
+fn ui_patch_fallback(app:AppHandle)->Result<bool,String>{ui_patches::fallback(&app)}
 #[tauri::command]
 fn upload_key_status()->bool{storage::load_secret("upload").is_some_and(|key|!key.is_empty())}
 #[tauri::command]
@@ -1573,6 +1595,7 @@ pub fn run() {
             obs::start_loop(app.handle().clone(), state_clone.clone());
             agents::start(app.handle().clone());
             start_update_monitor(app.handle().clone(), state_clone.clone());
+            ui_patches::recover_unready(app.handle().clone());
             notifications::start(app.handle().clone(), state_clone.clone());
             telemetry::start(app.handle().clone(), state_clone.clone());
             calendar::start(app.handle().clone(), state_clone.clone());
@@ -1755,6 +1778,9 @@ pub fn run() {
             update_check,
             update_install,
             update_status,
+            ui_patch_status,
+            ui_patch_download,
+            ui_patch_fallback,
             update_download,
             update_cancel,
             upload_key_status,
@@ -1831,8 +1857,10 @@ pub fn run() {
             note
         ]);
     app_log("step 5: about to call .build()");
+    let mut context = tauri::generate_context!();
+    ui_patches::select_assets(&mut context);
     let app = builder
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Woods Island application");
     app_log("step 6: .build() succeeded, about to call .run()");
     app.run(|_app, event| {

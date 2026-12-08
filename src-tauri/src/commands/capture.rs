@@ -14,6 +14,9 @@ static OVERLAY_PENDING: Mutex<Option<Value>> = Mutex::new(None);
 static OVERLAY_TOKEN: AtomicU64 = AtomicU64::new(1);
 static OVERLAY_LEAVE: Mutex<Option<(u64, std::sync::mpsc::Sender<()>)>> = Mutex::new(None);
 
+pub(crate) fn overlay_active(app: &AppHandle) -> bool {
+    app.get_webview_window("overlay").is_some_and(|window| window.is_visible().unwrap_or(true))
+}
 fn play_chime(sound: Option<&str>) -> bool {
     if let Some(path) = sound.filter(|s| !s.is_empty()) {
         let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
@@ -50,6 +53,7 @@ pub fn color_history() -> Vec<String> {
 
 #[tauri::command]
 pub fn color_pick(x: Option<f64>, y: Option<f64>, app: AppHandle) -> Result<String, String> {
+    let _activity = crate::watchdog::protect_activity()?;
     let rect = capture::region(x.unwrap_or(0.), y.unwrap_or(0.), 0.00001, 0.00001)?;
     let image = capture::screenshot(windows::Win32::Foundation::RECT {
         left: rect.left,
@@ -132,6 +136,7 @@ pub(crate) async fn start_capture_flow(
     app: AppHandle,
     state: Arc<AppState>,
 ) -> Result<bool, String> {
+    let _activity = crate::watchdog::protect_activity()?;
     let mode = mode.unwrap_or_else(|| "area".into());
     let app_for_work = app.clone();
     let (overlay, existed, rect, payload) = tauri::async_runtime::spawn_blocking(move || {
@@ -294,6 +299,7 @@ pub fn capture_region(
     app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<bool, String> {
+    let _activity = crate::watchdog::protect_activity()?;
     let rect = capture::region(
         x.unwrap_or(0.),
         y.unwrap_or(0.),
@@ -356,6 +362,7 @@ pub fn capture_region_drawn(
     let Some(drawing) = drawing else {
         return capture_region(x, y, w, h, Some("area".into()), app, state);
     };
+    let _activity = crate::watchdog::protect_activity()?;
     use base64::Engine;
     let encoded = drawing.split_once(',').ok_or("Invalid annotation image")?.1;
     let bytes = base64::engine::general_purpose::STANDARD

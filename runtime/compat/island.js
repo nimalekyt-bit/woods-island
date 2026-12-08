@@ -7877,7 +7877,9 @@ function wj({ peek: e }) {
               tone: `bg-accent/20 text-accent`,
               children: (0, jsxRuntime.jsx)(fr, { size: 17 }),
             }),
-        title: o(`Доступна версия ${e.info.version}`, `Version ${e.info.version} is available`),
+        title: e.info.required
+          ? o(`Требуется версия ${e.info.version}`, `Version ${e.info.version} is required`)
+          : o(`Доступна версия ${e.info.version}`, `Version ${e.info.version} is available`),
         sub: o(
           `Сейчас ${e.info.current} · займёт полминуты`,
           `You have ${e.info.current} · takes half a minute`,
@@ -8025,6 +8027,7 @@ function CompactPeek({ peek, vertical, onOpen }) {
   const type = peek.kind;
   const picture = type === 'copied' && peek.clip?.kind === 'image';
   const phrase = (ru, en) => o(ru, en);
+  const iconProps = { size: 15, 'aria-hidden': true };
   let icon = Ea, label = phrase('Событие', 'Event'), detail = '', image;
   switch (type) {
     case 'layout': icon = pn; label = peek.code; detail = phrase('Раскладка', 'Keyboard layout'); break;
@@ -8049,13 +8052,22 @@ function CompactPeek({ peek, vertical, onOpen }) {
     case 'cam': icon = Cn; label = phrase('Камера', 'Camera'); detail = peek.apps?.join(', '); break;
     case 'vpn': icon = peek.vpn?.active ? cs : us; label = 'VPN'; detail = peek.vpn?.active ? phrase('Вкл.', 'On') : phrase('Выкл.', 'Off'); break;
     case 'download': icon = je; label = phrase('Загружено', 'Downloaded'); detail = peek.file?.name; image = peek.file?.icon; break;
-    case 'update': case 'news': icon = fr; label = phrase('Версия', 'Version'); detail = peek.info?.version ?? peek.version; break;
+    case 'update': case 'news':
+      icon = fr;
+      label = peek.info?.required ? phrase('Обновись', 'Update') : phrase('Версия', 'Version');
+      detail = peek.info?.version ?? peek.version;
+      break;
     case 'notification': label = peek.note?.app || phrase('Входящие', 'Inbox'); detail = peek.note?.title || peek.note?.body; image = peek.note?.icon; break;
     case 'agent': case 'agentAsk': case 'chat': icon = fr; label = 'AI'; detail = peek.agent?.message || peek.text || (type === 'agentAsk' ? phrase('Вопрос', 'Question') : ''); break;
     case 'timer': label = phrase('Таймер', 'Timer'); detail = peek.timer?.label ?? peek.label; break;
     case 'reminder': icon = CalendarDays; label = phrase('Напомн.', 'Reminder'); detail = peek.reminder?.title ?? peek.title; break;
     case 'weather': label = phrase('Погода', 'Weather'); detail = peek.title; break;
-    case 'peripheralEvent': icon = ho; label = peek.device?.percent == null ? phrase('Устр-во', 'Device') : `${peek.device.percent}%`; detail = peek.device?.name; break;
+    case 'peripheralEvent':
+      icon = DeviceIcon;
+      iconProps.kind = peek.device?.kind ?? 'other';
+      label = peek.device?.percent == null ? phrase('Устр-во', 'Device') : `${peek.device.percent}%`;
+      detail = peek.device?.name;
+      break;
     case 'done': icon = _r; label = peek.compactLabel || phrase('Готово', 'Done'); detail = peek.compactDetail || peek.label; break;
     case 'error': icon = Ia; label = phrase('Ошибка', 'Error'); detail = peek.message; break;
     case 'pro': icon = fr; label = phrase('Функция', 'Feature'); detail = Xn(peek.feature); break;
@@ -8066,7 +8078,7 @@ function CompactPeek({ peek, vertical, onOpen }) {
     'data-vertical': vertical || undefined, title, 'aria-label': title,
     onClick: event => { event.stopPropagation(); onOpen(); },
     children: [
-      image ? jsxRuntime.jsx('img', { src: image, alt: '', draggable: false }) : jsxRuntime.jsx(icon, { size: 15, 'aria-hidden': true }),
+      image ? jsxRuntime.jsx('img', { src: image, alt: '', draggable: false }) : jsxRuntime.jsx(icon, iconProps),
       jsxRuntime.jsx('span', { children: label }),
       detail && type !== 'layout' && jsxRuntime.jsx('small', { children: detail }),
     ],

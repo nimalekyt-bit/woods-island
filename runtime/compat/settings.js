@@ -4788,7 +4788,7 @@ function zt() {
                     id: `updates`,
                     title: n(`Обновления`, `Updates`),
                     children: [
-                      y === `updates` && (0, U.jsx)(UpdateSettings, { Row: J, Switch: Y, version: x, checkUpdates: e.checkUpdates !== false, autoDownload: e.autoDownloadUpdates !== false, save: H }),
+                      y === `updates` && (0, U.jsx)(UpdateSettings, { Row: J, Switch: Y, version: x, checkUpdates: e.checkUpdates !== false, autoDownload: e.autoDownloadUpdates !== false, autoInstall: e.autoInstallUpdates === true, save: H }),
                       (0, U.jsx)(Lt, { version: x }),
                     ],
                   }),

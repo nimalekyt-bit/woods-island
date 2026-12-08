@@ -1,15 +1,19 @@
-//! Signed NSIS updates. Downloading never exits the application; installation is explicit.
+//! Signed NSIS updates and installation on an opted-in normal exit.
+use crate::{update_policy, update_signing::{read_bounded, version_parts}};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+pub use crate::ui_patches::verify_release_patch;
+pub use update_policy::verify_release_policy;
 
 pub const RELEASES: &str = "https://github.com/nimalekyt-bit/woods-island/releases";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static CANCEL: LazyLock<tokio::sync::watch::Sender<u64>> = LazyLock::new(|| tokio::sync::watch::channel(0).0);
 static CURRENT: LazyLock<Mutex<Current>> = LazyLock::new(|| Mutex::new(Current::default()));
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +59,7 @@ fn installed_directory() -> Option<PathBuf> {
     if !registered.to_string_lossy().eq_ignore_ascii_case(&actual.to_string_lossy()) { return None; }
     Some(directory.to_owned())
 }
+pub fn can_install() -> bool { installed_directory().is_some() }
 pub(crate) fn ensure_crypto() {
     // The updater uses reqwest's rustls-no-provider backend. Its client must
     // have an explicit provider before the first check or download.
@@ -97,19 +102,21 @@ pub fn restore(app: &AppHandle) {
     CURRENT.lock().unwrap().update = Some(update);
     change(app, |s| { s.status = "ready".into(); s.version = Some(version); s.downloaded = meta.len(); s.total = Some(meta.len()); });
 }
-pub fn status() -> Value { serde_json::to_value(&CURRENT.lock().unwrap().status).unwrap_or(Value::Null) }
+fn public_status(snapshot: &Status) -> Value {
+    let mut value = serde_json::to_value(snapshot).unwrap_or(Value::Null);
+    if let Some((version, policy)) = update_policy::current() {
+        value["policy"] = json!({"version": version, "notice": policy.notice, "requirement": policy.requirement});
+    }
+    value
+}
+pub fn status() -> Value { public_status(&CURRENT.lock().unwrap().status.clone()) }
 fn change(app: &AppHandle, f: impl FnOnce(&mut Status)) {
     let snapshot = { let mut current = CURRENT.lock().unwrap(); f(&mut current.status); current.status.clone() };
-    let _ = app.emit("update:state", snapshot);
+    let _ = app.emit("update:state", public_status(&snapshot));
 }
 fn fail(app: &AppHandle, code: &str) -> String {
     change(app, |s| { s.status = "error".into(); s.error = Some(code.into()); });
     code.into()
-}
-fn version_parts(version: &str) -> Option<[u64; 3]> {
-    let parts = version.split('.').collect::<Vec<_>>();
-    if parts.len() != 3 || parts.iter().any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit())) { return None; }
-    Some([parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?])
 }
 fn allowed_package(version: &str, url: &str) -> bool {
     version_parts(version).is_some() && url == format!("{RELEASES}/download/v{version}/Woods-Island-{version}-windows-x64-Setup.exe")
@@ -132,6 +139,7 @@ pub async fn check(app: AppHandle) -> Result<Option<Value>, String> {
         else { fail(&app, "offline") }
     })?;
     let Some(mut update) = update else {
+        update_policy::reset();
         CURRENT.lock().unwrap().update = None;
         change(&app, |s| { s.status = "upToDate".into(); s.version = None; s.downloaded = 0; s.total = None; });
         return Ok(None);
@@ -145,8 +153,10 @@ pub async fn check(app: AppHandle) -> Result<Option<Value>, String> {
     let ready = if can_install && std::fs::metadata(cache_file()).is_ok_and(|m| m.len() <= MAX_PACKAGE) {
         std::fs::read(cache_file()).ok().filter(|bytes| update.verify(bytes).is_ok()).map(|b| b.len() as u64)
     } else { None };
+    let policy = update_policy::remember(&update.version, update.raw_json.get("woods_policy"));
     let info = json!({"version":update.version,"current":env!("CARGO_PKG_VERSION"),
-        "url":format!("{RELEASES}/tag/v{}",update.version),"notes":update.body});
+        "url":format!("{RELEASES}/tag/v{}",update.version),"notes":update.body,
+        "required":policy.requirement.is_some()});
     let version = update.version.clone();
     CURRENT.lock().unwrap().update = Some(update);
     change(&app, |s| {
@@ -154,7 +164,9 @@ pub async fn check(app: AppHandle) -> Result<Option<Value>, String> {
         s.version = Some(version); s.can_install = can_install;
         s.reason = (!can_install).then(|| "portable".into()); s.downloaded = ready.unwrap_or(0); s.total = ready;
     });
-    let _ = app.emit("update:available", info.clone());
+    if policy.show_card() {
+        let _ = app.emit("update:available", info.clone());
+    }
     Ok(Some(info))
 }
 
@@ -202,28 +214,52 @@ pub fn cancel() -> bool {
     if CURRENT.lock().unwrap().status.status != "downloading" { return false; }
     CANCEL.send_modify(|n| *n = n.wrapping_add(1)); true
 }
-pub async fn install(app: AppHandle) -> Result<bool, String> {
+fn launch_installer(app: &AppHandle, restart: bool) -> Result<bool, String> {
     let _operation = OPERATION.try_lock().map_err(|_| "busy".to_owned())?;
-    let _activity=crate::watchdog::protect_activity().map_err(|_|"busy".to_owned())?;
-    if installed_directory().is_none() { return Err(fail(&app, "notInstalled")); }
+    if !can_install() { return Err(fail(app, "notInstalled")); }
     let update = {
         let current = CURRENT.lock().unwrap();
         if current.status.status != "ready" { return Err("downloadFirst".into()); }
         current.update.clone().ok_or("checkFirst")?
     };
-    if std::fs::metadata(cache_file()).map_err(|_| fail(&app, "storage"))?.len() > MAX_PACKAGE {
-        return Err(fail(&app, "packageTooLarge"));
-    }
-    let bytes = std::fs::read(cache_file()).map_err(|_| fail(&app, "storage"))?;
-    update.verify(&bytes).map_err(|_| fail(&app, "signature"))?;
-    change(&app, |s| { s.status = "installing".into(); s.error = None; });
-    update.install(&bytes).map_err(|_| {
+    let bytes = read_bounded(&cache_file(), MAX_PACKAGE as usize).map_err(|_| fail(app, "storage"))?;
+    update.verify(&bytes).map_err(|_| fail(app, "signature"))?;
+    let _idle = crate::watchdog::protect_idle_update().ok_or("activeWork")?;
+    if crate::commands::capture::overlay_active(app) { return Err("activeWork".into()); }
+    change(app, |s| { s.status = "installing".into(); s.error = None; });
+    update.restart_after_install(restart).install(&bytes).map_err(|_| {
         // A launch failure does not invalidate the verified package. Preserve
         // the install action so a retry also works without an internet connection.
-        change(&app, |s| { s.status = "ready".into(); s.error = Some("installFailed".into()); });
+        change(app, |s| { s.status = "ready".into(); s.error = Some("installFailed".into()); });
         "installFailed".to_owned()
     })?;
     Ok(true)
+}
+
+pub async fn install(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || launch_installer(&app, true))
+        .await.map_err(|_| "installFailed".to_owned())?
+}
+
+pub fn quit(app: AppHandle, auto_install: bool) {
+    use std::sync::atomic::Ordering;
+    if QUITTING.swap(true, Ordering::AcqRel) { return; }
+    if !auto_install || !can_install() {
+        crate::finalize_background(&app);
+        app.exit(0);
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        restore(&app);
+        if let Err(error) = launch_installer(&app, false) {
+            if !matches!(error.as_str(), "downloadFirst" | "activeWork" | "busy") {
+                crate::app_log(&format!("Install on exit: {error}"));
+            }
+        }
+        // A successful NSIS launch exits from the updater. Otherwise quit normally.
+        crate::finalize_background(&app);
+        app.exit(0);
+    });
 }
 
 #[cfg(test)]

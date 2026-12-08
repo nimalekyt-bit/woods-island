@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '../ipc/client';
 import { H as t } from '../compat/shared.js';
-import { INITIAL_UPDATE, updateState, updateProgress, updateActions, updateErrors, diagnosticSummary, supportReport, type DiagnosticSummary } from './reliability-state';
+import { INITIAL_UPDATE, updateState, updateProgress, updateActions, updateErrors, uiPatchState, diagnosticSummary, supportReport, type DiagnosticSummary } from './reliability-state';
 import { Music2, Monitor, Video, Sparkles, Bell, Keyboard, Terminal, Clipboard, PawPrint, RefreshCw, ExternalLink, ChevronRight, CircleHelp, Download, Check, ShieldCheck } from './settings-icons';
 import './reliability.css';
 import { releaseUrl } from '../releases/history';
@@ -21,17 +21,24 @@ function updateErrorMessage(code: string) {
   return message ? t(...message) : t('Не удалось выполнить обновление. Попробуй ещё раз.', 'The update could not complete. Try again.');
 }
 
-export function UpdateSettings({ version, autoDownload, checkUpdates, save, Row, Switch }: {
-  version: string; autoDownload: boolean; checkUpdates: boolean; save: Save; Row: SettingRow; Switch: SettingSwitch;
+export function UpdateSettings({ version, autoDownload, autoInstall, checkUpdates, save, Row, Switch }: {
+  version: string; autoDownload: boolean; autoInstall: boolean; checkUpdates: boolean; save: Save; Row: SettingRow; Switch: SettingSwitch;
 }) {
   const [state, setState] = React.useState(INITIAL_UPDATE);
+  const [patch, setPatch] = React.useState(() => uiPatchState(null));
   const [operation, setOperation] = React.useState(false), [error, setError] = React.useState('');
   React.useEffect(() => {
-    let active = true, eventReceived = false;
+    let active = true, eventReceived = false, patchReceived = false;
     const stop = listen('update:state', event => { eventReceived = true; if (active) setState(updateState(event.payload)); });
+    const stopPatch = listen('ui-patch:state', event => { patchReceived = true; if (active) setPatch(uiPatchState(event.payload)); });
     void stop.catch(reason => { if(active) setError(String(reason)); });
     call('update_status').then(value => { if (active && !eventReceived) setState(updateState(value)); }).catch(reason => { if (active) setError(String(reason)); });
-    return () => { active = false; void stop.then(unlisten => unlisten()).catch(() => {}); };
+    void stopPatch.catch(() => {});
+    call('ui_patch_status').then(value => { if (active && !patchReceived) setPatch(uiPatchState(value)); }).catch(() => {});
+    return () => {
+      active = false;
+      for (const listener of [stop, stopPatch]) void listener.then(unlisten => unlisten()).catch(() => {});
+    };
   }, []);
   const act = async (command: string) => {
     if (operation) return;
@@ -41,6 +48,9 @@ export function UpdateSettings({ version, autoDownload, checkUpdates, save, Row,
     finally { setOperation(false); }
   };
   const actions = updateActions(state), percent = updateProgress(state), portable = state.reason === 'portable';
+  const required = state.requirement;
+  const deadline = required ? new Intl.DateTimeFormat(t('ru-RU', 'en-US'), { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(required.deadline * 1000)) : '';
   const labels = {
     idle: t('Готов к проверке обновлений', 'Ready to check for updates'),
     checking: t('Проверяем новую версию…', 'Checking for a new version…'),
@@ -68,6 +78,11 @@ export function UpdateSettings({ version, autoDownload, checkUpdates, save, Row,
       <button data-update-primary className={button} disabled={primary.disabled} onClick={primary.action}>{primary.label}</button>
     </div>
     {state.status === 'downloading' && <div className="wi-update-progress"><progress value={percent ?? undefined} max={100} aria-label={t('Загрузка обновления', 'Update download')}/></div>}
+    {required && <div className="wi-inline-message wi-error" data-required-update>
+      <strong>{t(`Обновись до ${required.minimumVersion}`, `Update to ${required.minimumVersion}`)}</strong>
+      <p>{t(required.reason.ru, required.reason.en)}</p>
+      <p>{t(`Срок установки · ${deadline}`, `Install by ${deadline}`)}</p>
+    </div>}
     {(error || state.error) && <p className="wi-inline-message wi-error" role="alert">{updateErrorMessage(error || state.error!)}</p>}
     {actions.install && <p className="wi-inline-message">{t('Установщик перезапустит остров. Сначала заверши запись и диктовку.', 'Setup will restart the island. Finish recording and dictation first.')}</p>}
     {actions.manual && <p className="wi-inline-message">{t('Portable обновляется вручную: скачай новый архив и замени файлы после закрытия острова.', 'Portable updates manually: download a new archive and replace the files after closing the island.')}</p>}
@@ -82,7 +97,25 @@ export function UpdateSettings({ version, autoDownload, checkUpdates, save, Row,
           <Switch value={!portable && autoDownload} onChange={value=>{if(!portable)save({autoDownloadUpdates:value});}}/>
         </fieldset>
       </Row>
+      <Row title={t('Устанавливать при выходе', 'Install on quit')} hint={t('Готовое обновление устанавливается при безопасном выходе из Island', 'Installs a ready update when you safely quit Island')}>
+        <fieldset className="wi-update-auto-download" disabled={portable}>
+          <Switch value={!portable && autoInstall} onChange={value=>{if(!portable)save({autoInstallUpdates:value});}}/>
+        </fieldset>
+      </Row>
     </div>
+    {patch.supported && <div className="wi-border-top" data-ui-patch-status>
+      <Row title={t('Патчи интерфейса', 'Interface patches')} hint={patch.active
+        ? t(`Активен патч ${patch.active}`, `Patch ${patch.active} is active`)
+        : t('Используется встроенный интерфейс', 'Using the built-in interface')}>
+        {Boolean(patch.available) && <button className={button} disabled={operation} onClick={()=>void act('ui_patch_download')}>{t('Скачать патч', 'Download patch')}</button>}
+        {Boolean((patch.active && patch.active > (patch.rejected ?? 0)) || patch.pending) &&
+          <button className={button} disabled={operation} onClick={()=>void act('ui_patch_fallback')}>{t('Вернуть встроенный', 'Restore built-in')}</button>}
+      </Row>
+      {Boolean(patch.pending) && <p className="wi-inline-message" role="status">{t(`Патч ${patch.pending} применится при следующем запуске.`, `Patch ${patch.pending} will apply on the next launch.`)}</p>}
+      {Boolean(!patch.pending && patch.active && patch.rejected !== null && patch.rejected >= patch.active) && <p className="wi-inline-message" role="status">{t('Встроенный интерфейс вернётся при следующем запуске.', 'The built-in interface will return on the next launch.')}</p>}
+      {Boolean(!patch.active && patch.rejected) && <p className="wi-inline-message">{t(`Патч ${patch.rejected} отложен. Встроенный интерфейс работает.`, `Patch ${patch.rejected} was set aside. The built-in interface is running.`)}</p>}
+      {patch.error && <p className="wi-inline-message wi-error" role="alert">{updateErrorMessage(patch.error)}</p>}
+    </div>}
   </div>;
 }
 

@@ -193,6 +193,7 @@ export interface Settings {
   downloadsTorrents: boolean;
   checkUpdates: boolean;
   autoDownloadUpdates: boolean;
+  autoInstallUpdates: boolean;
   onboardingCompleted: boolean;
   reducedMotion: string;
   weatherTimezone: string;
@@ -384,6 +385,9 @@ export interface RustCommands {
   update_check: { args: {  }; result: JsonValue | null };
   update_install: { args: {  }; result: boolean };
   update_status: { args: {  }; result: JsonValue };
+  ui_patch_status: { args: {  }; result: JsonValue };
+  ui_patch_download: { args: {  }; result: boolean };
+  ui_patch_fallback: { args: {  }; result: boolean };
   update_download: { args: {  }; result: boolean };
   update_cancel: { args: {  }; result: boolean };
   upload_key_status: { args: {  }; result: boolean };

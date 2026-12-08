@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 1,
+  "productId": "woods-island",
+  "version": "1.4.7",
+  "githubNotes": "# Woods Island 1.4.7\n\n- **Патчи интерфейса.** Подписанные патчи интерфейса скачиваются отдельно и применяются при следующем запуске. Если патч не запускается, Island возвращает встроенный интерфейс.\n- **Установка при выходе.** В настройках можно включить установку готовых обновлений при обычном выходе. Если идёт запись, захват или диктовка, обновление остаётся готовым до следующего безопасного выхода.\n- **Уведомления об обновлениях.** Тихие выпуски видны в настройках. Для обязательного обновления Island показывает причину и срок.\n- **Иконки устройств.** Компактное уведомление о заряде показывает значок мыши, клавиатуры, гарнитуры или геймпада по типу устройства.\n\n---\n\n- **Interface patches.** Signed interface patches download separately and apply on the next launch. If a patch cannot start, Island restores the built-in interface.\n- **Install on quit.** Turn on installation on quit in Settings. During recording, capture or dictation the update stays ready for a later safe exit.\n- **Update notices.** Quiet releases appear in Settings. Required updates show a reason and a deadline.\n- **Device icons.** Compact battery notices show the correct mouse, keyboard, headset or controller icon.\n",
+  "updaterNotes": "Тихие патчи интерфейса, установка при выходе и правильные иконки устройств. / Quiet interface patches, install on quit and correct device icons.",
+  "site": {
+    "seoDescription": "Woods Island {{version}} для Windows. Подписанные патчи интерфейса и установка обновлений при выходе.",
+    "summary": {
+      "ru": "Тихие патчи интерфейса, установка обновлений при выходе и правильные иконки устройств.",
+      "en": "Quiet interface patches, install on quit and correct device icons."
+    },
+    "groups": [
+      {
+        "id": "update-delivery",
+        "icon": "updates",
+        "title": {
+          "ru": "Обновления",
+          "en": "Updates"
+        },
+        "items": [
+          {
+            "ru": [
+              "Подписанные патчи интерфейса скачиваются отдельно и применяются при следующем запуске. Если патч не запускается, Island возвращает встроенный интерфейс."
+            ],
+            "en": [
+              "Signed interface patches download separately and apply on the next launch. If a patch cannot start, Island restores the built-in interface."
+            ]
+          },
+          {
+            "ru": [
+              "В настройках можно включить установку готовых обновлений при обычном выходе. Если идёт запись, захват или диктовка, обновление остаётся готовым до следующего безопасного выхода."
+            ],
+            "en": [
+              "Turn on installation on quit in Settings. During recording, capture or dictation the update stays ready for a later safe exit."
+            ]
+          },
+          {
+            "ru": [
+              "Тихие выпуски видны в настройках. Для обязательного обновления Island показывает причину и срок."
+            ],
+            "en": [
+              "Quiet releases appear in Settings. Required updates show a reason and a deadline."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "device-icons",
+        "icon": "appearance",
+        "title": {
+          "ru": "Иконки устройств",
+          "en": "Device icons"
+        },
+        "items": [
+          {
+            "ru": [
+              "Компактное уведомление о заряде показывает значок мыши, клавиатуры, гарнитуры или геймпада по типу устройства."
+            ],
+            "en": [
+              "Compact battery notices show the correct mouse, keyboard, headset or controller icon."
+            ]
+          }
+        ]
+      }
+    ],
+    "updateInstructions": {
+      "ru": "Обновись из приложения или запусти Setup поверх текущей установки. Для Portable закрой остров через трей и распакуй новый архив в папку приложения.",
+      "en": "Update in the app or run Setup over your current installation. For Portable, quit the island from the tray and extract the new archive into the application folder."
+    },
+    "extra": {
+      "ru": "Для Windows 10 и 11 x64.",
+      "en": "For Windows 10 and 11 x64."
+    },
+    "faqUpdate": {
+      "ru": "Открой настройки Woods Island и проверь обновления или запусти новый Setup. Настройки хранятся отдельно. Для Portable выйди через трей и распакуй новый архив.",
+      "en": "Check for updates in Woods Island Settings or run the new Setup. Preferences are stored separately. For Portable, quit from the tray and extract the new archive."
+    },
+    "history": [
+      {
+        "version": "1.4.6",
+        "summary": {
+          "ru": "Остров можно перетащить к любому краю. Сбоку название трека раскрывается в отдельной карточке.",
+          "en": "Drag the island to any edge. Hover over side artwork to read the track details."
+        },
+        "groups": [
+          {
+            "id": "island-placement",
+            "icon": "appearance",
+            "title": {
+              "ru": "Положение острова",
+              "en": "Island placement"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Выбери положение в настройках или зажми остров и перетащи. Направляющие помогают выставить его по краю или по центру."
+                ],
+                "en": [
+                  "Pick a position in Settings or hold the island and drag it. Guides help you align it with the edge or center."
+                ]
+              },
+              {
+                "ru": [
+                  "У края можно выбрать капсулу или вырез. Shift + щелчок по свёрнутому острову переключает отступ."
+                ],
+                "en": [
+                  "Choose a capsule or a notch at the screen edge. Shift-click the folded island to toggle the gap."
+                ]
+              },
+              {
+                "ru": [
+                  "Сбоку остров становится вертикальным и раскрывается внутрь экрана. Над панелью задач раскрытый остров скругляет все углы."
+                ],
+                "en": [
+                  "At the side, the island turns vertical and opens inward. Above the taskbar, the open island rounds all four corners."
+                ]
+              }
+            ]
+          },
+          {
+            "id": "side-track",
+            "icon": "connections",
+            "title": {
+              "ru": "Музыка сбоку",
+              "en": "Music at the side"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Наведи на обложку, чтобы открыть карточку трека с названием и исполнителем. В режиме «С текстом» она показывает текущую строку песни."
+                ],
+                "en": [
+                  "Hover over the cover for a card with the track title and artist. In the lyrics mode, the card also shows the current line."
+                ]
+              },
+              {
+                "ru": [
+                  "Короткие подписи помещаются прямо на пилюле. Щелчок по обложке открывает остров."
+                ],
+                "en": [
+                  "Short captions fit on the pill. Click the artwork to open the island."
+                ]
+              }
+            ]
+          },
+          {
+            "id": "effects-and-motion",
+            "icon": "updates",
+            "title": {
+              "ru": "Контур и анимации",
+              "en": "Contour and motion"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Гирлянда и снег следуют за пиками эквалайзера. Снег заполняет промежутки между пиками и корпусом."
+                ],
+                "en": [
+                  "The garland and snow follow the equalizer peaks. Snow fills the area between the peaks and the body."
+                ]
+              },
+              {
+                "ru": [
+                  "При смене вкладок ноги персонажа следуют за контуром. Отрисовка реже запрашивает размеры окна и пересоздаёт холст эффектов."
+                ],
+                "en": [
+                  "The character's legs follow the contour when you change tabs. Rendering makes fewer window measurements and resizes the effects canvas less often."
+                ]
+              }
+            ]
+          }
+        ],
+        "updateInstructions": {
+          "ru": "Обновись из приложения или запусти Setup поверх текущей установки. Для Portable закрой остров через трей и распакуй новый архив в папку приложения.",
+          "en": "Update in the app or run Setup over your current installation. For Portable, quit the island from the tray and extract the new archive into the application folder."
+        }
+      },
+      {
+        "version": "1.4.5",
+        "summary": {
+          "ru": "{{version}} · Discord Rich Presence, −35 МБ RAM, ленивый оверлей и очистка биндов.",
+          "en": "{{version}} · Discord Rich Presence, lower RAM/CPU, lazy overlay and hotkey clear."
+        },
+        "groups": [
+          {
+            "id": "discord-rpc",
+            "icon": "connections",
+            "title": {
+              "ru": "Discord Rich Presence",
+              "en": "Discord Rich Presence"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Нативный статус в профиле Discord без токенов: музыка с HD-обложками и прогресс-баром, Pomodoro, OBS и питомец Woods Island."
+                ],
+                "en": [
+                  "Native Discord profile activity with zero tokens: live music with HD artwork and progress bar, Pomodoro, OBS and your Woods Island pet."
+                ]
+              },
+              {
+                "ru": [
+                  "Новый раздел «Discord» в Настройках с живым превью карточки, 4 пресетами, стилями (Источник / Питомец / Минимализм) и защитой в играх."
+                ],
+                "en": [
+                  "Dedicated Discord section in Settings with live profile preview, 4 presets, card styles (Source / Pet / Minimal) and fullscreen game rules."
+                ]
+              },
+              {
+                "ru": [
+                  "Бесшовное переключение треков с 3-секундным буфером — карточка в Discord не пропадает между песнями."
+                ],
+                "en": [
+                  "Seamless track transitions with a 3-second hold buffer so the Discord activity card stays steady between songs."
+                ]
+              }
+            ]
+          },
+          {
+            "id": "performance-and-stability",
+            "icon": "updates",
+            "title": {
+              "ru": "Оптимизация и стабильность",
+              "en": "Optimization and stability"
+            },
+            "items": [
+              {
+                "ru": [
+                  "Оверлей скриншотов поднимается лениво только по запросу: минус 1 процесс WebView2 и до 36 МБ меньше Private RAM на старте."
+                ],
+                "en": [
+                  "Screenshot overlay launches lazily on first capture: 1 fewer WebView2 process and up to 36 MiB less Private RAM at idle."
+                ]
+              },
+              {
+                "ru": [
+                  "На 10–17% меньше нагрузки на JS-поток за счёт умного сна анимаций и кэширования размеров, без изменения плавности."
+                ],
+                "en": [
+                  "10–17% less JS main-thread work via VSync-aligned low-frequency scheduling and cached measurements with identical animation smoothness."
+                ]
+              },
+              {
+                "ru": [
+                  "Убрана паника при раннем автозапуске Windows в 7 модулях, починены эмодзи и язык в боковом доке, добавлена кнопка очистки горячих клавиш ×."
+                ],
+                "en": [
+                  "Fixed early-boot Windows panics across 7 modules, repaired side-dock emoji/EN tooltips, and added an explicit × clear button to hotkeys."
+                ]
+              }
+            ]
+          }
+        ],
+        "updateInstructions": {
+          "ru": "Для обновления Portable закрой Woods Island через меню в трее, затем замени исполняемый файл.",
+          "en": "To update Portable, close Woods Island from the tray before replacing the executable."
+        }
+      }
+    ]
+  }
+}

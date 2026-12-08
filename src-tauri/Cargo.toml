@@ -1,6 +1,6 @@
 [package]
 name = "woods-island"
-version = "1.4.6"
+version = "1.4.7"
 default-run = "woods-island"
 description = "Dynamic Island HUD for Windows (Woods Personal Corp)"
 authors = ["Nikita Kuznetsov (Woods)"]
@@ -104,6 +104,7 @@ rustfft = "6.2"
 tokio-tungstenite = { version = "0.26", features = ["connect"] }
 futures-util = "0.3"
 sha2 = "0.10"
+minisign-verify = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
 rqrr = "0.10"
 toml_edit = "0.22"

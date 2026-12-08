@@ -144,7 +144,7 @@ struct Protection {
 /// Keep this guard until the native work actually ends, including file finalization.
 /// A canceled dictation retains its guard in the worker's Arc<Session>.
 pub struct ActivityGuard {
-    _private: (),
+    exclusive: bool,
 }
 pub fn protect_activity() -> Result<ActivityGuard, String> {
     if STOPPING.load(Ordering::SeqCst) {
@@ -160,12 +160,21 @@ pub fn protect_activity() -> Result<ActivityGuard, String> {
         .count
         .checked_add(1)
         .ok_or("Too many active operations")?;
-    Ok(ActivityGuard { _private: () })
+    Ok(ActivityGuard { exclusive: false })
+}
+pub(crate) fn protect_idle_update() -> Option<ActivityGuard> {
+    if STOPPING.load(Ordering::SeqCst) { return None; }
+    let mut state = PROTECTION.try_lock().ok()?;
+    if state.count != 0 || state.recovering { return None; }
+    state.count = 1;
+    state.recovering = true;
+    Some(ActivityGuard { exclusive: true })
 }
 impl Drop for ActivityGuard {
     fn drop(&mut self) {
         if let Ok(mut state) = PROTECTION.lock() {
             state.count = state.count.saturating_sub(1);
+            if self.exclusive { state.recovering = false; }
         }
     }
 }
