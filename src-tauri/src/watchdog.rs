@@ -135,10 +135,12 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 static PROTECTION: Mutex<Protection> = Mutex::new(Protection {
     count: 0,
     recovering: false,
+    updating: false,
 });
 struct Protection {
     count: usize,
     recovering: bool,
+    updating: bool,
 }
 
 /// Keep this guard until the native work actually ends, including file finalization.
@@ -147,12 +149,15 @@ pub struct ActivityGuard {
     exclusive: bool,
 }
 pub fn protect_activity() -> Result<ActivityGuard, String> {
-    if STOPPING.load(Ordering::SeqCst) {
-        return Err("Woods Island завершается".into());
-    }
     let mut state = PROTECTION
         .lock()
         .map_err(|_| "Activity state unavailable")?;
+    if STOPPING.load(Ordering::SeqCst) {
+        return Err("Woods Island завершается".into());
+    }
+    if state.updating {
+        return Err("Woods Island устанавливает обновление. Попробуй ещё раз.".into());
+    }
     if state.recovering {
         return Err("Woods Island восстанавливает интерфейс. Попробуй ещё раз.".into());
     }
@@ -163,25 +168,28 @@ pub fn protect_activity() -> Result<ActivityGuard, String> {
     Ok(ActivityGuard { exclusive: false })
 }
 pub(crate) fn protect_idle_update() -> Option<ActivityGuard> {
-    if STOPPING.load(Ordering::SeqCst) { return None; }
     let mut state = PROTECTION.try_lock().ok()?;
-    if state.count != 0 || state.recovering { return None; }
-    state.count = 1;
-    state.recovering = true;
+    if STOPPING.load(Ordering::SeqCst) || state.count != 0 || state.recovering || state.updating {
+        return None;
+    }
+    state.updating = true;
     Some(ActivityGuard { exclusive: true })
 }
 impl Drop for ActivityGuard {
     fn drop(&mut self) {
         if let Ok(mut state) = PROTECTION.lock() {
-            state.count = state.count.saturating_sub(1);
-            if self.exclusive { state.recovering = false; }
+            if self.exclusive {
+                state.updating = false;
+            } else {
+                state.count = state.count.saturating_sub(1);
+            }
         }
     }
 }
 fn is_protected() -> bool {
     PROTECTION
         .try_lock()
-        .map(|state| state.count > 0)
+        .map(|state| state.count > 0 || state.updating)
         .unwrap_or(true)
 }
 fn claim_recovery() -> bool {
@@ -191,7 +199,7 @@ fn claim_recovery() -> bool {
     let Ok(mut state) = PROTECTION.try_lock() else {
         return false;
     };
-    if state.count > 0 {
+    if state.count > 0 || state.updating {
         return false;
     }
     state.recovering = true;
@@ -874,6 +882,7 @@ mod tests {
         drop(guard);
         assert!(is_protected());
         assert!(!claim_recovery());
+        assert!(protect_idle_update().is_none());
         drop(worker);
     }
     #[test]
