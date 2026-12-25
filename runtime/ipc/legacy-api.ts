@@ -95,7 +95,13 @@ export const api: {
   launcherAdd: (e: Array<string> | null) => Promise<Commands["launcher_add"]["result"]>;
   launcherRemove: (e: string | null) => Promise<Commands["launcher_remove"]["result"]>;
   launcherReorder: (ids: string[]) => Promise<Commands["launcher_reorder"]["result"]>;
-  launcherLaunch: (e: string | null) => Promise<Commands["launcher_launch"]["result"]>;
+  launcherLaunch: (e: string | null, forceNew?: boolean | null) => Promise<Commands["launcher_launch"]["result"]>;
+  launcherLaunchAdmin: (e: string | null) => Promise<Commands["launcher_launch_admin"]["result"]>;
+  launcherEditItem: (
+    e: string | null,
+    name: string | null,
+    icon: JsonValue | null,
+  ) => Promise<Commands["launcher_edit_item"]["result"]>;
   launcherAddLink: (
     e: string | null,
     t: string | null,
@@ -246,6 +252,8 @@ export const api: {
   discordRpcReconnect: () => Promise<Commands["discord_rpc_reconnect"]["result"]>;
   discordRpcTest: (mode?: string | null) => Promise<Commands["discord_rpc_test"]["result"]>;
   discordRpcFocusSync: (json: string) => Promise<Commands["discord_rpc_focus_sync"]["result"]>;
+  localApiStatus: () => Promise<Commands["local_api_status"]["result"]>;
+  localApiRegenerateToken: () => Promise<Commands["local_api_regenerate_token"]["result"]>;
 } = {
   bootstrap: () => T(`bootstrap`),
   reportRect: (e, t, n, r, i, a = !1, o = !1, attachmentRight = 0, attachmentBottom = 0, settling = !0, attachmentLeft = 0, attachmentTop = 0, sidePreview = 0) =>
@@ -305,7 +313,9 @@ export const api: {
   launcherAdd: (e) => T(`launcher_add`, { paths: e }),
   launcherRemove: (e) => T(`launcher_remove`, { id: e }),
   launcherReorder: (ids) => T(`launcher_reorder`, { ids }),
-  launcherLaunch: (e) => T(`launcher_launch`, { id: e }),
+  launcherLaunch: (e, forceNew = false) => T(`launcher_launch`, { id: e, forceNew }),
+  launcherLaunchAdmin: (e) => T(`launcher_launch_admin`, { id: e }),
+  launcherEditItem: (e, name, icon) => T(`launcher_edit_item`, { id: e, name, icon }),
   launcherAddLink: (e, t, n) => T(`launcher_add_link`, { link: e, name: t, icon: n }),
   launcherEditLink: (e, t, n, r) => T(`launcher_edit_link`, { id: e, link: t, name: n, icon: r }),
   launcherLinkIcon: (e) => T(`launcher_link_icon`, { link: e }),
@@ -425,4 +435,6 @@ export const api: {
   discordRpcReconnect: () => T(`discord_rpc_reconnect`),
   discordRpcTest: (mode = null) => T(`discord_rpc_test`, { mode }),
   discordRpcFocusSync: (json) => T(`discord_rpc_focus_sync`, { json }),
+  localApiStatus: () => T(`local_api_status`),
+  localApiRegenerateToken: () => T(`local_api_regenerate_token`),
 };

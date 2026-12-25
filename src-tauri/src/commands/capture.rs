@@ -1,7 +1,7 @@
 //! Screenshot, color picker, screen recording, OCR, image editor, chime, and overlay lifecycle commands.
 
 use crate::{
-    capture, clipboard, ensure_aux_window, focus_overlay_now, recorder, set_webview_memory_low,
+    capture, clipboard, ensure_aux_window, focus_overlay_now, recorder,
     storage, suspend_hidden_webview, system, win, AppState,
 };
 use serde_json::{json, Value};
@@ -52,49 +52,79 @@ pub fn color_history() -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn color_pick(x: Option<f64>, y: Option<f64>, app: AppHandle) -> Result<String, String> {
+pub async fn color_pick(x: Option<f64>, y: Option<f64>, app: AppHandle) -> Result<String, String> {
     let _activity = crate::watchdog::protect_activity()?;
-    let rect = capture::region(x.unwrap_or(0.), y.unwrap_or(0.), 0.00001, 0.00001)?;
-    let image = capture::screenshot(windows::Win32::Foundation::RECT {
-        left: rect.left,
-        top: rect.top,
-        right: rect.left + 1,
-        bottom: rect.top + 1,
-    })?;
-    let p = image.get_pixel(0, 0);
-    let hex = format!("#{:02X}{:02X}{:02X}", p[0], p[1], p[2]);
-    let mut history = color_history();
-    history.retain(|h| h != &hex);
-    history.insert(0, hex.clone());
-    history.truncate(12);
-    storage::save_json_file("colors.json", &json!(history))?;
-    let _ = app.emit(
-        "capture:done",
-        json!({"kind": "color", "hex": hex, "rgb": [p[0], p[1], p[2]], "history": history}),
-    );
-    Ok(hex)
+    let app_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let rect = capture::region(x.unwrap_or(0.), y.unwrap_or(0.), 0.00001, 0.00001)?;
+        let image = capture::selected_image(windows::Win32::Foundation::RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.left + 1,
+            bottom: rect.top + 1,
+        })
+        .map_err(|e| capture::friendly_error(&e))?;
+        let p = image.get_pixel(0, 0);
+        let hex = format!("#{:02X}{:02X}{:02X}", p[0], p[1], p[2]);
+        let _ = clipboard::set_text(&hex);
+        let mut history = color_history();
+        history.retain(|h| h != &hex);
+        history.insert(0, hex.clone());
+        history.truncate(12);
+        storage::save_json_file("colors.json", &json!(history))?;
+        hide_overlay_cleanly(&app_work);
+        capture::clear_frame();
+        if let Some(main) = app_work.get_window("main") {
+            let _ = main.show();
+        }
+        let _ = app_work.emit(
+            "capture:done",
+            json!({"kind": "color", "hex": hex, "rgb": [p[0], p[1], p[2]], "history": history}),
+        );
+        Ok(hex)
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]
-pub fn color_patch(x: Option<f64>, y: Option<f64>, radius: Option<f64>) -> Result<Value, String> {
-    let rect = capture::region(x.unwrap_or(0.), y.unwrap_or(0.), 0.00001, 0.00001)?;
-    let r = radius.unwrap_or(5.).round().clamp(1., 16.) as i32;
-    let bounds = capture::screen_rect();
-    let left = (rect.left - r).max(bounds.left);
-    let top = (rect.top - r).max(bounds.top);
-    let right = (rect.left + r + 1).min(bounds.right);
-    let bottom = (rect.top + r + 1).min(bounds.bottom);
-    let image = capture::selected_image(windows::Win32::Foundation::RECT {
-        left,
-        top,
-        right,
-        bottom,
-    })?;
-    Ok(json!({
-        "dataUrl": capture::data_url(&image)?,
-        "width": image.width(),
-        "height": image.height(),
-    }))
+pub async fn color_patch(x: Option<f64>, y: Option<f64>, radius: Option<f64>) -> Result<Vec<u32>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let rect = capture::region(x.unwrap_or(0.), y.unwrap_or(0.), 0.00001, 0.00001)?;
+        let r = radius.unwrap_or(5.).round().clamp(1., 16.) as i32;
+        let bounds = capture::screen_rect();
+        let side = (r * 2 + 1) as usize;
+        let left = (rect.left - r).max(bounds.left);
+        let top = (rect.top - r).max(bounds.top);
+        let right = (rect.left + r + 1).min(bounds.right);
+        let bottom = (rect.top + r + 1).min(bounds.bottom);
+        let image = capture::selected_image(windows::Win32::Foundation::RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
+        .map_err(|e| capture::friendly_error(&e))?;
+        let mut pixels = vec![0u32; side * side];
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let sx = rect.left + dx;
+                let sy = rect.top + dy;
+                if sx >= left && sx < right && sy >= top && sy < bottom {
+                    let ix = (sx - left) as u32;
+                    let iy = (sy - top) as u32;
+                    if ix < image.width() && iy < image.height() {
+                        let p = image.get_pixel(ix, iy).0;
+                        let out_idx = ((dy + r) as usize) * side + ((dx + r) as usize);
+                        pixels[out_idx] = (u32::from(p[0]) << 16) | (u32::from(p[1]) << 8) | u32::from(p[2]);
+                    }
+                }
+            }
+        }
+        Ok(pixels)
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]
@@ -104,8 +134,19 @@ pub fn picker_size() -> Value {
 }
 
 #[tauri::command]
-pub fn pick_sound() -> Result<Option<String>, String> {
-    system::pick_files().map(|files| files.first().cloned())
+pub async fn pick_sound() -> Result<Option<String>, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("woods-sound-dialog".into())
+        .spawn(move || {
+            let _ = tx.send(system::pick_files().map(|files| files.first().cloned()));
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "File dialog thread closed".to_owned())?
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]
@@ -192,11 +233,13 @@ pub(crate) async fn start_capture_flow(
     let _ = overlay.set_position(pos);
     let _ = overlay.set_size(size);
     if existed {
-        set_webview_memory_low(&app, "overlay", false);
-        *OVERLAY_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = app.emit_to("overlay", "overlay:start", payload);
+        crate::resume_webview(&app, "overlay");
+        *OVERLAY_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(payload.clone());
     }
     overlay.show().map_err(|e| e.to_string())?;
+    if existed {
+        let _ = app.emit_to("overlay", "overlay:start", payload);
+    }
     if !win::WindowManager::passive_qa() {
         let on_overlay_thread = overlay
             .hwnd()
@@ -290,7 +333,7 @@ pub fn capture_cancel(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-pub fn capture_region(
+pub async fn capture_region(
     x: Option<f64>,
     y: Option<f64>,
     w: Option<f64>,
@@ -300,57 +343,65 @@ pub fn capture_region(
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<bool, String> {
     let _activity = crate::watchdog::protect_activity()?;
-    let rect = capture::region(
-        x.unwrap_or(0.),
-        y.unwrap_or(0.),
-        w.unwrap_or(1.),
-        h.unwrap_or(1.),
-    )?;
-    hide_overlay_cleanly(&app);
-    std::thread::sleep(std::time::Duration::from_millis(40));
-    let result: Result<Value, String> = (|| {
-        let image = capture::selected_image(rect)?;
-        let settings = state.settings.lock().unwrap().clone();
-        match mode.as_deref().unwrap_or("area") {
-            "ocr" => {
-                let saved = capture::save(&image, &settings)?;
-                let text = capture::ocr(std::path::Path::new(saved["path"].as_str().unwrap()))?;
-                let _ = clipboard::set_text(&text);
-                Ok(json!({"kind": "ocr", "text": text}))
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let rect = capture::region(
+            x.unwrap_or(0.),
+            y.unwrap_or(0.),
+            w.unwrap_or(1.),
+            h.unwrap_or(1.),
+        )?;
+        hide_overlay_cleanly(&app);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let result: Result<Value, String> = (|| {
+            let image = capture::selected_image(rect)?;
+            let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match mode.as_deref().unwrap_or("area") {
+                "ocr" => {
+                    let preferred = settings["ocrLanguage"].as_str();
+                    let text = capture::ocr_image(&image, preferred)?;
+                    let _ = clipboard::set_text(&text);
+                    Ok(json!({"kind": "ocr", "text": text}))
+                }
+                "qr" => {
+                    let text = capture::qr(&image)?;
+                    let _ = clipboard::set_text(&text);
+                    let url = reqwest::Url::parse(&text)
+                        .ok()
+                        .filter(|u| ["http", "https"].contains(&u.scheme()))
+                        .map(|u| u.to_string());
+                    let wifi = capture::parse_wifi_qr(&text);
+                    Ok(json!({"kind": "qr", "text": text, "url": url, "wifi": wifi}))
+                }
+                _ => {
+                    let saved = capture::save(&image, &settings)?;
+                    clipboard::set_png(&capture::data_url(&image)?)?;
+                    Ok(saved)
+                }
             }
-            "qr" => {
-                let text = capture::qr(&image)?;
-                let url = reqwest::Url::parse(&text)
-                    .ok()
-                    .filter(|u| ["http", "https"].contains(&u.scheme()))
-                    .map(|u| u.to_string());
-                Ok(json!({"kind": "qr", "text": text, "url": url}))
+        })();
+        capture::clear_frame();
+        if let Some(main) = app.get_window("main") {
+            let _ = main.show();
+        }
+        match result {
+            Ok(payload) => {
+                let _ = app.emit("capture:done", payload);
+                Ok(true)
             }
-            _ => {
-                let saved = capture::save(&image, &settings)?;
-                clipboard::set_png(&capture::data_url(&image)?)?;
-                Ok(saved)
+            Err(error) => {
+                let friendly = capture::friendly_error(&error);
+                let _ = app.emit("capture:error", &friendly);
+                Err(friendly)
             }
         }
-    })();
-    capture::clear_frame();
-    if let Some(main) = app.get_window("main") {
-        let _ = main.show();
-    }
-    match result {
-        Ok(payload) => {
-            let _ = app.emit("capture:done", payload);
-            Ok(true)
-        }
-        Err(error) => {
-            let _ = app.emit("capture:error", &error);
-            Err(error)
-        }
-    }
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]
-pub fn capture_region_drawn(
+pub async fn capture_region_drawn(
     x: Option<f64>,
     y: Option<f64>,
     w: Option<f64>,
@@ -360,42 +411,47 @@ pub fn capture_region_drawn(
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<bool, String> {
     let Some(drawing) = drawing else {
-        return capture_region(x, y, w, h, Some("area".into()), app, state);
+        return capture_region(x, y, w, h, Some("area".into()), app, state).await;
     };
     let _activity = crate::watchdog::protect_activity()?;
-    use base64::Engine;
-    let encoded = drawing.split_once(',').ok_or("Invalid annotation image")?.1;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|e| e.to_string())?;
-    let annotated = image::load_from_memory(&bytes)
-        .map_err(|e| e.to_string())?
-        .into_rgba8();
-    let rect = capture::region(
-        x.unwrap_or(0.),
-        y.unwrap_or(0.),
-        w.unwrap_or(1.),
-        h.unwrap_or(1.),
-    )?;
-    hide_overlay_cleanly(&app);
-    std::thread::sleep(std::time::Duration::from_millis(40));
-    let mut image = capture::selected_image(rect)?;
-    capture::clear_frame();
-    let drawing = image::imageops::resize(
-        &annotated,
-        image.width(),
-        image.height(),
-        image::imageops::FilterType::Lanczos3,
-    );
-    image::imageops::overlay(&mut image, &drawing, 0, 0);
-    let settings = state.settings.lock().unwrap().clone();
-    let result = capture::save(&image, &settings)?;
-    clipboard::set_png(&capture::data_url(&image)?)?;
-    let _ = app.emit("capture:done", result);
-    if let Some(main) = app.get_window("main") {
-        let _ = main.show();
-    }
-    Ok(true)
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let encoded = drawing.split_once(',').ok_or("Invalid annotation image")?.1;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| e.to_string())?;
+        let annotated = image::load_from_memory(&bytes)
+            .map_err(|e| e.to_string())?
+            .into_rgba8();
+        let rect = capture::region(
+            x.unwrap_or(0.),
+            y.unwrap_or(0.),
+            w.unwrap_or(1.),
+            h.unwrap_or(1.),
+        )?;
+        hide_overlay_cleanly(&app);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let mut image = capture::selected_image(rect)?;
+        capture::clear_frame();
+        let drawing = image::imageops::resize(
+            &annotated,
+            image.width(),
+            image.height(),
+            image::imageops::FilterType::Lanczos3,
+        );
+        image::imageops::overlay(&mut image, &drawing, 0, 0);
+        let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let result = capture::save(&image, &settings)?;
+        clipboard::set_png(&capture::data_url(&image)?)?;
+        let _ = app.emit("capture:done", result);
+        if let Some(main) = app.get_window("main") {
+            let _ = main.show();
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]
@@ -426,7 +482,7 @@ pub async fn record_start(
 }
 
 #[tauri::command]
-pub fn record_begin(
+pub async fn record_begin(
     x: Option<f64>,
     y: Option<f64>,
     w: Option<f64>,
@@ -435,54 +491,79 @@ pub fn record_begin(
     app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<bool, String> {
-    capture_cancel(app.clone());
-    let rect = capture::region(
-        x.unwrap_or(0.),
-        y.unwrap_or(0.),
-        w.unwrap_or(1.),
-        h.unwrap_or(1.),
-    )?;
-    let settings = state.settings.lock().unwrap().clone();
-    let result = recorder::begin(rect, &format.unwrap_or_else(|| "mp4".into()), &settings);
-    match result {
-        Ok(payload) => {
-            let _ = app.emit("record:started", payload);
-            Ok(true)
-        }
-        Err(error) => {
-            let _ = app.emit("capture:error", &error);
-            Err(error)
-        }
-    }
-}
-
-#[tauri::command]
-pub fn record_stop(app: AppHandle) -> Result<bool, String> {
-    match recorder::stop() {
-        Ok(payload) => {
-            if let Some(path) = payload["path"].as_str() {
-                if let Err(error) = clipboard::set_files(&[path.to_owned()]) {
-                    let _ = app.emit("island:warn", error);
-                }
-            }
-            let _ = app.emit("record:done", payload);
-            Ok(true)
-        }
-        Err(error) => {
-            let _ = app.emit("record:done", Value::Null);
-            let _ = app.emit("capture:error", &error);
-            Err(error)
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn ocr_file(path: Option<String>) -> Result<String, String> {
+    let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        capture::ocr(std::path::Path::new(&path.ok_or("Image path is required")?))
+        capture_cancel(app.clone());
+        let rect = capture::region(
+            x.unwrap_or(0.),
+            y.unwrap_or(0.),
+            w.unwrap_or(1.),
+            h.unwrap_or(1.),
+        )?;
+        let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let result = recorder::begin(rect, &format.unwrap_or_else(|| "mp4".into()), &settings);
+        match result {
+            Ok(payload) => {
+                let _ = app.emit("record:started", payload);
+                Ok(true)
+            }
+            Err(error) => {
+                let friendly = capture::friendly_error(&error);
+                let _ = app.emit("capture:error", &friendly);
+                Err(friendly)
+            }
+        }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn record_stop(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match recorder::stop() {
+            Ok(payload) => {
+                if let Some(path) = payload["path"].as_str() {
+                    if let Err(error) = clipboard::set_files(&[path.to_owned()]) {
+                        let _ = app.emit("island:warn", error);
+                    }
+                }
+                let _ = app.emit("record:done", payload);
+                Ok(true)
+            }
+            Err(error) => {
+                let friendly = capture::friendly_error(&error);
+                let _ = app.emit("record:done", Value::Null);
+                let _ = app.emit("capture:error", &friendly);
+                Err(friendly)
+            }
+        }
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn ocr_languages() -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(capture::ocr_available_languages)
+        .await
+        .map_err(|e| capture::friendly_error(&e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn ocr_file(path: Option<String>, state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let preferred = state.settings.lock().unwrap_or_else(|e| e.into_inner())["ocrLanguage"]
+        .as_str()
+        .map(str::to_owned);
+    tauri::async_runtime::spawn_blocking(move || {
+        capture::ocr_with_lang(
+            std::path::Path::new(&path.ok_or("Image path is required")?),
+            preferred.as_deref(),
+        )
+        .map_err(|e| capture::friendly_error(&e))
+    })
+    .await
+    .map_err(|e| capture::friendly_error(&e.to_string()))?
 }
 
 #[tauri::command]

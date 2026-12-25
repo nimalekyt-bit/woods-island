@@ -1,3 +1,5 @@
+import { agentBrand, agentStateMeta, formatAgentAction } from "../agents/meta";
+
 export interface RecentEventEntry {
   id: number;
   kind: string;
@@ -145,14 +147,24 @@ export function summarizePeekEvent(
         tab: "shelf",
       };
     case "agent":
-    case "agentAsk":
+    case "agentAsk": {
+      const agentId = peek.agent?.agent || peek.ask?.agent;
+      const brand = agentBrand(agentId);
+      const stateLabel = peek.agent?.state
+        ? agentStateMeta(peek.agent.state, en).label
+        : peek.kind === "agentAsk"
+          ? t("Ждёт ответа", "Needs reply")
+          : "";
+      const rawMsg = peek.agent?.message || peek.ask?.note || peek.ask?.detail || peek.ask?.message || "";
+      const action = formatAgentAction(rawMsg, en);
       return {
         id,
         kind: peek.kind,
         at: now,
-        title: peek.agent?.name || peek.ask?.agent || t("ИИ-агент", "AI agent"),
-        sub: String(peek.agent?.message || peek.ask?.message || "").slice(0, 80),
+        title: stateLabel ? `${brand.name} · ${stateLabel}` : brand.name,
+        sub: action.slice(0, 80) || undefined,
       };
+    }
     case "vpn":
       return {
         id,

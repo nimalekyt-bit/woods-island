@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { AgentAsk, AgentAnswers } from "../ipc/client";
 import { H as translate } from "../compat/shared.js";
 import { agentQuestions } from "../agents/question-data";
+import { AgentAvatar, agentBrand } from "../agents/brand";
 import "../agents/questions.css";
 
 interface Props {
@@ -121,27 +122,17 @@ export function AgentQuestion({
       }
     }
   };
-  const agent =
-    ask.agent === "codex"
-      ? "Codex"
-      : ask.agent === "opencode"
-        ? "opencode"
-        : "Claude";
+  const brand = agentBrand(ask.agent);
   return (
     <div
       data-agent-ask="question"
       className="wi-agent-question relative flex h-full flex-col gap-2 px-4 pt-3 pb-4"
     >
       <div className="wi-agent-question-header flex items-center gap-3">
-        <span
-          aria-hidden
-          className="grid size-9 shrink-0 place-items-center rounded-full bg-[#ffb340]/20 text-[#ffb340]"
-        >
-          ?
-        </span>
+        <AgentAvatar agent={brand.id} state="waiting" size="sm" />
         <div className="min-w-0 flex-1 truncate text-[12px] text-ink-2">
           <span className="text-[13px] font-semibold text-ink">
-            {translate(`${agent} спрашивает`, `${agent} asks`)}
+            {translate(`${brand.name} спрашивает`, `${brand.name} asks`)}
           </span>
           {where}
           {questions.length > 1 && (

@@ -142,6 +142,21 @@ export function AboutSettings({
 }
 
 export function AboutContact() {
+  const [diagState, setDiagState] = React.useState<"idle" | "busy" | "done" | "error">("idle");
+  const copyDiagnostics = () => {
+    if (diagState === "busy") return;
+    setDiagState("busy");
+    void invoke("diagnostics_report", {})
+      .then((text) => invoke("clip_set_text", { text: String(text ?? "") }))
+      .then(() => {
+        setDiagState("done");
+        window.setTimeout(() => setDiagState("idle"), 2000);
+      })
+      .catch(() => {
+        setDiagState("error");
+        window.setTimeout(() => setDiagState("idle"), 2500);
+      });
+  };
   return (
     <section data-woods-contact className="wi-about-contact">
       <div>
@@ -154,6 +169,18 @@ export function AboutContact() {
         </p>
       </div>
       <div className="wi-about-actions">
+        <button
+          data-woods-copy-diagnostics
+          onClick={copyDiagnostics}
+          disabled={diagState === "busy"}
+        >
+          {diagState === "done"
+            ? t("Скопировано", "Copied")
+            : diagState === "error"
+              ? t("Не удалось", "Failed")
+              : t("Скопировать диагностику", "Copy diagnostics")}
+          {diagState === "done" && <Check size={12} />}
+        </button>
         <button
           data-woods-telegram
           onClick={() => open("https://t.me/woodskilla")}

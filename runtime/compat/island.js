@@ -5,6 +5,8 @@ import { ma, ga, va, ya, ba, Sa, wa, Ea, Oa, Aa, Pa, Ia, Ra, Ba, Ha, Wa, Ka, Ja,
 import { SidePill, useTimerLabelCharacters } from './home.js';
 import { SIDE_TRACK_LEAVE, SIDE_TRACK_RECT } from '../components/SideTrackIdentity';
 import { BatteryEdgeBar } from '../components/BatteryEdgeBar';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { agentBrand, AgentAvatar, AgentStatusPill, agentCssVars, formatAgentAction } from '../agents/brand';
 import { CalendarDays, Clipboard as ClipboardList, Images } from '../components/settings-icons';
 import { RecentCapturesStrip } from '../components/RecentCapturesStrip';
 import { CalendarMiniPanel } from '../components/CalendarMiniPanel';
@@ -3201,6 +3203,7 @@ function Sc() {
     Date.now() - g < 3e3 && d(!0);
   }, [g]);
   let _ = useIslandStore((e) => e.battery),
+    audioState = useIslandStore((e) => e.audio),
     v = fc(
       useIslandStore((e) => e.settings?.controlsNet),
       e,
@@ -3275,7 +3278,7 @@ function Sc() {
     children: [
       (0, jsxRuntime.jsxs)(`div`, {
         "data-control-grid":true,
-        className: `relative flex min-h-0 flex-1 gap-2.5`,
+        className: `relative flex min-h-0 min-w-0 w-full flex-1 gap-2`,
         children: [
           l && S && (0, jsxRuntime.jsx)(VpnPicker, { profiles: x, busy: n === `vpn`, language: o(`ru`, `en`), onClose: () => d(!1), onOpen: path => u.openPath(path), onPick: (profile, on) => b(`vpn:${profile.id}`, on) }),
           v === `ethernet`
@@ -3295,7 +3298,7 @@ function Sc() {
                 onFlip: () => e && b(`ethernet`, !e.ethernet),
               })
             : (0, jsxRuntime.jsxs)(`div`, {
-                className: `relative flex min-w-0 flex-1`,
+                className: `relative flex min-w-0 flex-1 overflow-hidden`,
                 children: [
                   (0, jsxRuntime.jsx)(xc, {
                     id: `wifi`,
@@ -3326,7 +3329,7 @@ function Sc() {
           m && (0, jsxRuntime.jsx)(yc, { radioOn: e?.wifi === !0, onClose: () => h(!1) }),
           f && (0, jsxRuntime.jsx)(gc, { radioOn: e?.bluetooth === !0, onClose: () => p(!1) }),
           (0, jsxRuntime.jsxs)(`div`, {
-            className: `relative flex min-w-0 flex-1`,
+            className: `relative flex min-w-0 flex-1 overflow-hidden`,
             children: [
               (0, jsxRuntime.jsx)(xc, {
                 id: `bluetooth`,
@@ -3364,9 +3367,19 @@ function Sc() {
             loading: !e,
             onFlip: () => e && b(`dark`, !e.dark),
           }),
+          (0, jsxRuntime.jsx)(xc, {
+            id: `mic`,
+            icon: audioState?.micMuted === !0 ? (0, jsxRuntime.jsx)(Lo, { size: 19 }) : (0, jsxRuntime.jsx)(jn, { size: 19 }),
+            title: o(`Микрофон`, `Microphone`),
+            detail: audioState?.micMuted === !0 ? o(`Выключен`, `Muted`) : o(`Включён`, `On`),
+            on: audioState?.micMuted !== !0,
+            busy: !1,
+            loading: !audioState,
+            onFlip: () => void u.micToggle(),
+          }),
           x.length > 0 &&
             S &&
-            (0, jsxRuntime.jsxs)(`div`, { className: `relative flex min-w-0 flex-1`, children: [
+            (0, jsxRuntime.jsxs)(`div`, { className: `relative flex min-w-0 flex-1 overflow-hidden`, children: [
 (0, jsxRuntime.jsx)(xc, {
               id: `vpn`,
               icon: C ? (0, jsxRuntime.jsx)(cs, { size: 19 }) : (0, jsxRuntime.jsx)(us, { size: 19 }),
@@ -5855,11 +5868,15 @@ function kA() {
           `Microphone: ${t.join(`, `)} · click to ${n ? `unmute` : `mute`}`,
         ),
         onClick: () => void u.micToggle(),
-        className: `press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-semibold ${n ? `bg-danger/20 text-danger` : `bg-orange-400/20 text-orange-300`}`,
+        style: { maxWidth: 108 },
+        className: `press flex h-7 min-w-0 shrink items-center gap-1 overflow-hidden rounded-full px-2 text-[11.5px] font-semibold ${n ? `bg-danger/20 text-danger` : `bg-orange-400/20 text-orange-300`}`,
         children: [
-          n ? (0, jsxRuntime.jsx)(Lo, { size: 13 }) : (0, jsxRuntime.jsx)(jn, { size: 13 }),
+          n
+            ? (0, jsxRuntime.jsx)(Lo, { size: 13, className: `shrink-0` })
+            : (0, jsxRuntime.jsx)(jn, { size: 13, className: `shrink-0` }),
           (0, jsxRuntime.jsx)(`span`, {
-            className: `max-w-[64px] truncate`,
+            style: { maxWidth: 68 },
+            className: `block min-w-0 truncate`,
             children: n ? o(`выкл`, `off`) : t[0],
           }),
         ],
@@ -5949,6 +5966,8 @@ function jA({ placed = false }) {
     c = useIslandStore((e) => e.settings?.moduleControls !== !1),
     l = useIslandStore((e) => e.settings?.tabsHidden),
     privacyMicCount = useIslandStore((e) => (e.settings?.showPrivacy !== !1 ? e.privacy.mic.length : 0)),
+    privacyMicFirst = useIslandStore((e) => (e.settings?.showPrivacy !== !1 ? (e.privacy.mic[0] ?? ``) : ``)),
+    micMuted = useIslandStore((e) => e.audio?.micMuted === !0),
     vpnKey = useIslandStore((e) => (e.settings?.showVpn !== !1 && e.vpn ? (e.vpn.countryCode ?? (e.vpn.active ? `1` : `0`)) : ``)),
     recentCount = useIslandStore((e) => (e.recentEvents ?? []).length),
     d = DA.filter((e) => (e.id !== `shelf` || i) && (e.id !== `weather` || s) && (e.id !== `controls` || c)),
@@ -5966,20 +5985,20 @@ function jA({ placed = false }) {
       let t = e.querySelector(`.tab-name`);
       t && (n += Math.max(0, t.scrollWidth - t.clientWidth));
     }
-    ((n = Math.ceil(n)),
+    ((n = Math.min(680, Math.ceil(n))),
       Math.abs(useIslandStore.getState().headerMin - n) > 2 && useIslandStore.setState({ headerMin: n }));
-  }, [p.length, f, a, privacyMicCount, vpnKey, recentCount]);
+  }, [p.length, f, a, privacyMicCount, privacyMicFirst, micMuted, vpnKey, recentCount]);
   return (
     (0, jsxRuntime.jsxs)(`div`, {
       className: `flex h-full flex-col px-4 pt-3 pb-4`,
       children: [
         (0, jsxRuntime.jsxs)(`header`, {
           ref: m,
-          className: `relative z-30 flex h-8 shrink-0 items-center gap-1`,
+          className: `relative z-30 flex h-8 w-full min-w-0 shrink-0 items-center gap-1 overflow-hidden`,
           children: [
             (0, jsxRuntime.jsx)(`div`, {
               "data-island-tabs": !0,
-              className: `flex min-w-0 shrink-0 items-center gap-0.5`,
+              className: `flex min-w-0 shrink items-center gap-0.5 overflow-hidden`,
               children: p.map((e) =>
                 (0, jsxRuntime.jsxs)(
                   `button`,
@@ -6018,37 +6037,42 @@ function jA({ placed = false }) {
             }),
             (0, jsxRuntime.jsx)(`div`, { className: `flex-1` }),
             (0, jsxRuntime.jsxs)(`div`, {
-              className: `mr-0.5 flex shrink-0 items-center gap-1`,
+              className: `mr-0.5 flex min-w-0 shrink items-center gap-1 overflow-hidden`,
               children: [(0, jsxRuntime.jsx)(kA, {}), (0, jsxRuntime.jsx)(AA, {})],
             }),
-            (0, jsxRuntime.jsx)(RecentEventsButton, {}),
-            (0, jsxRuntime.jsx)(be, {
-              className: `shrink-0`,
-              "data-dictate": !0,
-              title: o(`Голос в текст`, `Voice to text`),
-              onClick: () => {
-                (useIslandStore.getState().close(), setTimeout(() => void u.dictateToggle(), 150));
-              },
-              children: (0, jsxRuntime.jsx)(ba, { size: 15 }),
-            }),
-            (0, jsxRuntime.jsx)(be, {
-              className: `shrink-0`,
-              title: n ? o(`Открепить`, `Unpin`) : o(`Закрепить открытым`, `Keep open`),
-              active: n,
-              onClick: r,
-              children: (0, jsxRuntime.jsx)(ge, {
-                size: 15,
-                fill: n ? `currentColor` : `none`,
-                className: `transition-transform duration-300 ease-[cubic-bezier(0.3,1.5,0.5,1)] ${n ? `-rotate-45` : ``}`,
-              }),
-            }),
-            (0, jsxRuntime.jsx)(be, {
-              className: `shrink-0`,
-              title: o(`Настройки`, `Settings`),
-              onClick: () => {
-                (useIslandStore.getState().close(), u.openSettings());
-              },
-              children: (0, jsxRuntime.jsx)(rs, { size: 15 }),
+            (0, jsxRuntime.jsxs)(`div`, {
+              className: `flex shrink-0 items-center gap-1`,
+              children: [
+                (0, jsxRuntime.jsx)(RecentEventsButton, {}),
+                (0, jsxRuntime.jsx)(be, {
+                  className: `shrink-0`,
+                  "data-dictate": !0,
+                  title: o(`Голос в текст`, `Voice to text`),
+                  onClick: () => {
+                    (useIslandStore.getState().close(), setTimeout(() => void u.dictateToggle(), 150));
+                  },
+                  children: (0, jsxRuntime.jsx)(ba, { size: 15 }),
+                }),
+                (0, jsxRuntime.jsx)(be, {
+                  className: `shrink-0`,
+                  title: n ? o(`Открепить`, `Unpin`) : o(`Закрепить открытым`, `Keep open`),
+                  active: n,
+                  onClick: r,
+                  children: (0, jsxRuntime.jsx)(ge, {
+                    size: 15,
+                    fill: n ? `currentColor` : `none`,
+                    className: `transition-transform duration-300 ease-[cubic-bezier(0.3,1.5,0.5,1)] ${n ? `-rotate-45` : ``}`,
+                  }),
+                }),
+                (0, jsxRuntime.jsx)(be, {
+                  className: `shrink-0`,
+                  title: o(`Настройки`, `Settings`),
+                  onClick: () => {
+                    (useIslandStore.getState().close(), u.openSettings());
+                  },
+                  children: (0, jsxRuntime.jsx)(rs, { size: 15 }),
+                }),
+              ],
             }),
           ],
         }),
@@ -7072,40 +7096,40 @@ function oj({ peek: e }) {
   });
 }
 function agentProviderLabel(agent) {
-  return agent === `codex`
-    ? `Codex`
-    : agent === `opencode`
-      ? `opencode`
-      : agent === `hermes`
-        ? `Hermes`
-        : agent === `deepseek`
-          ? `DeepSeek Harness`
-          : `Claude Code`;
+  return agentBrand(agent).name;
 }
 function sj({ peek: e }) {
   let t = e.agent,
-    n = agentProviderLabel(t.agent),
-    r = t.state === `waiting`, failed = t.state === `error`;
-  return (0, jsxRuntime.jsx)(aj, {
-    icon: (0, jsxRuntime.jsx)($, {
-      tone: failed ? `bg-danger/20 text-danger` : r ? `bg-[#ffb340]/20 text-[#ffb340]` : `bg-ok/20 text-ok`,
-      children: r || failed
-        ? (0, jsxRuntime.jsx)(In, { size: 17 })
-        : (0, jsxRuntime.jsx)(_r, { size: 17, className: `pop-in` }),
+    en = o(`ru`, `en`) === `en`,
+    brand = agentBrand(t.agent),
+    sub =
+      formatAgentAction(t.message, en) ||
+      (t.state === `waiting`
+        ? o(`Требуется ваш ответ`, `Needs your reply`)
+        : t.state === `error`
+          ? o(`Завершилось с ошибкой`, `Finished with an error`)
+          : o(`Задача завершена`, `Task finished`));
+  return (0, jsxRuntime.jsx)(`div`, {
+    className: `wi-agent-peek`,
+    style: agentCssVars(brand.id),
+    children: (0, jsxRuntime.jsx)(aj, {
+      icon: (0, jsxRuntime.jsx)(AgentAvatar, { agent: brand.id, state: t.state, size: `md` }),
+      title: (0, jsxRuntime.jsxs)(`span`, {
+        "data-agent-card": t.state,
+        className: `flex min-w-0 items-center gap-1.5`,
+        children: [
+          (0, jsxRuntime.jsx)(`span`, { className: `truncate`, children: brand.name }),
+          (0, jsxRuntime.jsx)(AgentStatusPill, { state: t.state, en }),
+          t.project &&
+            (0, jsxRuntime.jsx)(`span`, {
+              className: `max-w-[110px] shrink-0 truncate rounded-md bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-ink-3`,
+              children: t.project,
+            }),
+        ],
+      }),
+      sub,
+      onClick: () => useIslandStore.getState().nextPeek(),
     }),
-    title: (0, jsxRuntime.jsxs)(`span`, {
-      "data-agent-card": t.state,
-      children: [
-        failed ? o(`${n}: ошибка`, `${n}: error`) : r ? o(`${n} ждёт ответа`, `${n} waits for an answer`) : o(`${n} закончил`, `${n} is done`),
-        t.project &&
-          (0, jsxRuntime.jsx)(`span`, {
-            className: `ml-2 text-[11.5px] font-medium text-ink-3`,
-            children: t.project,
-          }),
-      ],
-    }),
-    sub: t.message || void 0,
-    onClick: () => useIslandStore.getState().nextPeek(),
   });
 }
 var cj = 12e4;
@@ -7134,18 +7158,35 @@ function uj(e) {
     case `shell`:
     case `exec_command`:
     case `local_shell`:
+    case `run_command`:
       return o(`выполнить команду`, `run a command`);
     case `Edit`:
     case `MultiEdit`:
     case `Write`:
     case `NotebookEdit`:
+    case `edit_file`:
+    case `replace_file_content`:
+    case `multi_replace_file_content`:
+    case `write_file`:
       return o(`изменить файл`, `change a file`);
     case `Read`:
+    case `read_file`:
+    case `view_file`:
       return o(`прочитать файл`, `read a file`);
+    case `Grep`:
+    case `Glob`:
+    case `grep_search`:
+    case `find_by_name`:
+    case `list_dir`:
+      return o(`найти в проекте`, `search project`);
     case `WebFetch`:
+    case `read_url_content`:
       return o(`открыть адрес`, `open an address`);
     case `WebSearch`:
+    case `search_web`:
       return o(`поискать в сети`, `search the web`);
+    case `call_mcp_tool`:
+      return o(`вызвать MCP-инструмент`, `call an MCP tool`);
     default: {
       let t = e.replace(/^mcp__/, ``).replace(/__/g, ` · `);
       return o(`использовать ${t}`, `use ${t}`);
@@ -7183,15 +7224,13 @@ function fj({ peek: e }) {
     return (0, jsxRuntime.jsxs)(`div`, {
       "data-agent-ask": `permission`,
       'aria-busy': busy,
-      className: `relative flex h-full flex-col justify-center gap-2 px-4 pb-1.5`,
+      style: agentCssVars(t.agent),
+      className: `wi-agent-peek relative flex h-full flex-col justify-center gap-2 px-4 pb-1.5`,
       children: [
         (0, jsxRuntime.jsxs)(`div`, {
           className: `flex items-center gap-3`,
           children: [
-            (0, jsxRuntime.jsx)($, {
-              tone: `bg-[#ffb340]/20 text-[#ffb340]`,
-              children: (0, jsxRuntime.jsx)(In, { size: 17 }),
-            }),
+            (0, jsxRuntime.jsx)(AgentAvatar, { agent: t.agent, state: `waiting`, size: `md` }),
             (0, jsxRuntime.jsxs)(`div`, {
               className: `min-w-0 flex-1`,
               children: [
@@ -7561,7 +7600,14 @@ function xj({ peek: e }) {
 }
 function Sj({ peek: e }) {
   let t = e.file,
-    n = fk(() => [t.path], t.icon);
+    n = fk(() => [t.path], t.icon),
+    isGame = t.source === `steam` || t.source === `epic`,
+    launchTarget =
+      t.source === `steam` && t.appid
+        ? `steam://rungameid/${t.appid}`
+        : t.source === `epic` && t.launchUrl
+          ? t.launchUrl
+          : null;
   return (0, jsxRuntime.jsxs)(`div`, {
     className: `flex h-full items-center gap-3 px-3.5`,
     children: [
@@ -7569,13 +7615,13 @@ function Sj({ peek: e }) {
         ...n,
         title: o(`Перетащи файл · клик — открыть`, `Drag the file · click to open`),
         onClick: () => void u.openPath(t.path),
-        className: `press grid size-12 shrink-0 cursor-grab place-items-center rounded-xl bg-white/8 active:cursor-grabbing`,
+        className: `press grid size-12 shrink-0 cursor-grab place-items-center overflow-hidden rounded-xl bg-white/8 active:cursor-grabbing`,
         children: t.icon
           ? (0, jsxRuntime.jsx)(`img`, {
               src: t.icon,
               alt: ``,
               draggable: !1,
-              className: `size-9 rounded object-contain`,
+              className: isGame ? `size-full object-cover` : `size-9 rounded object-contain`,
             })
           : (0, jsxRuntime.jsx)(je, { size: 20 }),
       }),
@@ -7596,6 +7642,24 @@ function Sj({ peek: e }) {
           }),
         ],
       }),
+      launchTarget &&
+        (0, jsxRuntime.jsxs)(`button`, {
+          type: `button`,
+          "data-download-launch": !0,
+          onClick: () => void u.openPath(launchTarget),
+          className: `press flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 text-[12px] font-semibold text-black hover:bg-white/90`,
+          children: [
+            (0, jsxRuntime.jsx)(`svg`, {
+              width: 11,
+              height: 11,
+              viewBox: `0 0 24 24`,
+              fill: `currentColor`,
+              "aria-hidden": !0,
+              children: (0, jsxRuntime.jsx)(`polygon`, { points: `6 4 20 12 6 20 6 4` }),
+            }),
+            o(`Запустить`, `Launch`),
+          ],
+        }),
       (0, jsxRuntime.jsx)(hj, {
         title: o(`Показать в папке`, `Show in folder`),
         onClick: () => void u.openPath(t.path, !0),
@@ -7604,17 +7668,96 @@ function Sj({ peek: e }) {
     ],
   });
 }
+function hexToRgb(hex) {
+  let clean = String(hex || ``).replace(/^#/, ``);
+  if (clean.length === 3) clean = clean.split(``).map((c) => c + c).join(``);
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [0, 0, 0];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+function rgbToHsl(r, g, b) {
+  let rn = r / 255,
+    gn = g / 255,
+    bn = b / 255,
+    max = Math.max(rn, gn, bn),
+    min = Math.min(rn, gn, bn),
+    l = (max + min) / 2,
+    h = 0,
+    s = 0;
+  if (max !== min) {
+    let d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rn:
+        h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        break;
+      case gn:
+        h = (bn - rn) / d + 2;
+        break;
+      default:
+        h = (rn - gn) / d + 4;
+    }
+    h /= 6;
+  }
+  return `hsl(${Math.round(h * 360)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
+}
+function formatColorValue(color, format) {
+  let [r, g, b] = color.rgb;
+  if (format === `rgb`) return `rgb(${r}, ${g}, ${b})`;
+  if (format === `hsl`) return rgbToHsl(r, g, b);
+  return String(color.hex || `#000000`).toUpperCase();
+}
 function Cj({ peek: e }) {
-  let t = useIslandStore((e) => e.pushPeek),
-    [n, r, i] = e.rgb,
-    a = (e) =>
-      void u.clipSetText(e).then(() => t({ kind: `done`, label: o(`${e} в буфере`, `${e} copied`) }));
+  let [active, setActive] = (0, ReactRuntime.useState)(() => ({
+      hex: String(e.hex || `#000000`).toUpperCase(),
+      rgb: Array.isArray(e.rgb) ? e.rgb : hexToRgb(e.hex),
+    })),
+    [format, setFormat] = (0, ReactRuntime.useState)(`hex`),
+    [copiedMsg, setCopiedMsg] = (0, ReactRuntime.useState)(null),
+    timerRef = (0, ReactRuntime.useRef)(null);
+  (0, ReactRuntime.useEffect)(() => {
+    setActive({
+      hex: String(e.hex || `#000000`).toUpperCase(),
+      rgb: Array.isArray(e.rgb) ? e.rgb : hexToRgb(e.hex),
+    });
+    setCopiedMsg(null);
+  }, [e.hex]);
+  (0, ReactRuntime.useEffect)(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  let copyText = (value) => {
+    void u.clipSetText(value).then(() => {
+      setCopiedMsg(o(`в буфере`, `copied`));
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        setCopiedMsg(null);
+        timerRef.current = null;
+      }, 1400);
+    });
+  };
+  let formatted = formatColorValue(active, format);
+  let swatches = [];
+  let seen = new Set();
+  for (let h of [e.hex, ...(Array.isArray(e.history) ? e.history : [])]) {
+    let norm = String(h || ``).toUpperCase();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    swatches.push(norm);
+    if (swatches.length >= 8) break;
+  }
   return (0, jsxRuntime.jsxs)(`div`, {
+    "data-color-card": !0,
     className: `flex h-full items-center gap-3.5 px-3.5`,
     children: [
       (0, jsxRuntime.jsx)(`div`, {
-        className: `size-14 shrink-0 rounded-2xl ring-1 ring-white/20`,
-        style: { background: e.hex },
+        className: `size-14 shrink-0 rounded-2xl ring-1 ring-white/20 transition-colors`,
+        style: { background: active.hex },
       }),
       (0, jsxRuntime.jsxs)(`div`, {
         className: `min-w-0 flex-1`,
@@ -7622,43 +7765,65 @@ function Cj({ peek: e }) {
           (0, jsxRuntime.jsxs)(`div`, {
             className: `flex items-baseline gap-2`,
             children: [
-              (0, jsxRuntime.jsx)(`span`, {
-                className: `font-mono text-[15px] font-semibold text-ink`,
-                children: e.hex,
+              (0, jsxRuntime.jsx)(`button`, {
+                type: `button`,
+                title: o(`Нажми, чтобы скопировать`, `Click to copy`),
+                onClick: () => copyText(formatted),
+                className: `truncate font-mono text-[14px] font-semibold text-ink hover:text-white`,
+                children: formatted,
               }),
               (0, jsxRuntime.jsx)(`span`, {
-                className: `text-[11px] text-ok`,
-                children: o(`в буфере`, `copied`),
+                className: `shrink-0 text-[10.5px] text-ok`,
+                children: copiedMsg ?? o(`в буфере`, `copied`),
               }),
             ],
           }),
-          (0, jsxRuntime.jsxs)(`button`, {
-            className: `font-mono text-[11.5px] text-ink-2 hover:text-ink`,
-            onClick: () => a(`rgb(${n}, ${r}, ${i})`),
-            children: [`rgb(`, n, `, `, r, `, `, i, `)`],
-          }),
           (0, jsxRuntime.jsx)(`div`, {
-            className: `mt-1.5 flex gap-1`,
-            children: e.history
-              .slice(1, 9)
-              .map((e) =>
-                (0, jsxRuntime.jsx)(
+            className: `mt-1 flex items-center gap-1`,
+            children: [`hex`, `rgb`, `hsl`].map((fmt) =>
+              (0, jsxRuntime.jsx)(
+                `button`,
+                {
+                  type: `button`,
+                  "data-color-format": fmt,
+                  onClick: () => {
+                    setFormat(fmt);
+                    copyText(formatColorValue(active, fmt));
+                  },
+                  className: `press rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase transition-colors ${format === fmt ? `bg-white text-black` : `bg-white/10 text-ink-2 hover:bg-white/16 hover:text-ink`}`,
+                  children: fmt,
+                },
+                fmt,
+              ),
+            ),
+          }),
+          swatches.length > 1 &&
+            (0, jsxRuntime.jsx)(`div`, {
+              className: `mt-1.5 flex gap-1`,
+              children: swatches.map((sw) => {
+                let isCurrent = sw === active.hex;
+                return (0, jsxRuntime.jsx)(
                   `button`,
                   {
-                    title: o(`${e} — скопировать`, `${e} — copy`),
-                    className: `press size-4 rounded-[5px] ring-1 ring-white/15`,
-                    style: { background: e },
-                    onClick: () => a(e),
+                    type: `button`,
+                    title: o(`${sw} — выбрать и скопировать`, `${sw} — pick & copy`),
+                    className: `press size-4 rounded-[5px] transition-transform ${isCurrent ? `scale-110 ring-2 ring-white` : `ring-1 ring-white/15 hover:scale-105`}`,
+                    style: { background: sw },
+                    onClick: () => {
+                      let next = { hex: sw, rgb: hexToRgb(sw) };
+                      setActive(next);
+                      copyText(formatColorValue(next, format));
+                    },
                   },
-                  e,
-                ),
-              ),
-          }),
+                  sw,
+                );
+              }),
+            }),
         ],
       }),
       (0, jsxRuntime.jsx)(hj, {
-        title: o(`Скопировать RGB`, `Copy RGB`),
-        onClick: () => a(`rgb(${n}, ${r}, ${i})`),
+        title: o(`Скопировать ${format.toUpperCase()}`, `Copy ${format.toUpperCase()}`),
+        onClick: () => copyText(formatted),
         children: (0, jsxRuntime.jsx)(A, { size: 15 }),
       }),
     ],
@@ -7739,22 +7904,64 @@ function wj({ peek: e }) {
           tone: `bg-accent/20 text-accent`,
           children: (0, jsxRuntime.jsx)(An, { size: 17 }),
         }),
-        title: o(`QR-код прочитан · в буфере`, `QR code read · copied`),
-        sub: e.text.replace(/\s+/g, ` `),
+        title: e.wifi?.ssid
+          ? o(`Wi-Fi QR · ${e.wifi.ssid}`, `Wi-Fi QR · ${e.wifi.ssid}`)
+          : o(`QR-код прочитан · в буфере`, `QR code read · copied`),
+        sub: e.wifi?.ssid
+          ? o(`Нажми справа, чтобы подключиться`, `Click on the right to join`)
+          : e.text.replace(/\s+/g, ` `),
         onClick: () => {
           (n(e.text), t(`click`, `text`));
         },
-        children:
-          e.url &&
-          (0, jsxRuntime.jsx)(hj, {
-            title: o(`Открыть ссылку`, `Open link`),
-            onClick: () => void u.openPath(e.text.trim()),
-            tone: `bg-white text-black`,
-            children: (0, jsxRuntime.jsx)(eo, { size: 15 }),
-          }),
+        children: e.wifi?.ssid
+          ? (0, jsxRuntime.jsx)(hj, {
+              title: o(`Подключиться к Wi-Fi`, `Join Wi-Fi`),
+              onClick: () =>
+                void u
+                  .wifiJoin(e.wifi.ssid, e.wifi.password ?? ``)
+                  .then((res) => {
+                    const st = useIslandStore.getState();
+                    if (res?.ok) st.pushPeek({ kind: `done`, label: o(`Wi-Fi подключён: ${e.wifi.ssid}`, `Joined Wi-Fi: ${e.wifi.ssid}`) });
+                    else st.pushPeek({ kind: `error`, message: res?.message || o(`Не удалось подключиться к Wi-Fi`, `Could not join Wi-Fi`) });
+                  })
+                  .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) })),
+              tone: `bg-white text-black`,
+              children: (0, jsxRuntime.jsx)(Es, { size: 15 }),
+            })
+          : e.url &&
+            (0, jsxRuntime.jsx)(hj, {
+              title: o(`Открыть ссылку`, `Open link`),
+              onClick: () => void u.openPath(e.text.trim()),
+              tone: `bg-white text-black`,
+              children: (0, jsxRuntime.jsx)(eo, { size: 15 }),
+            }),
       });
     case `color`:
       return (0, jsxRuntime.jsx)(Cj, { peek: e });
+    case `api`: {
+      const toneClass =
+        e.tone === `ok`
+          ? `bg-emerald-400/20 text-emerald-300`
+          : e.tone === `warn`
+            ? `bg-amber-400/20 text-amber-300`
+            : e.tone === `danger`
+              ? `bg-danger/20 text-danger`
+              : `bg-accent/20 text-accent`;
+      return (0, jsxRuntime.jsx)(aj, {
+        icon: (0, jsxRuntime.jsx)($, {
+          tone: toneClass,
+          children: (0, jsxRuntime.jsx)(uo, { size: 17 }),
+        }),
+        title: e.title,
+        sub: e.subtitle || undefined,
+        children:
+          e.badge &&
+          (0, jsxRuntime.jsx)(`span`, {
+            className: `shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-ink`,
+            children: e.badge,
+          }),
+      });
+    }
     case `shelf`:
       return (0, jsxRuntime.jsx)(aj, {
         icon: i
@@ -8051,6 +8258,7 @@ function CompactPeek({ peek, vertical, onOpen }) {
     case 'mic': case 'micMuted': icon = peek.muted ? Lo : jn; label = phrase('Микр.', 'Mic'); detail = peek.apps?.join(', '); break;
     case 'cam': icon = Cn; label = phrase('Камера', 'Camera'); detail = peek.apps?.join(', '); break;
     case 'vpn': icon = peek.vpn?.active ? cs : us; label = 'VPN'; detail = peek.vpn?.active ? phrase('Вкл.', 'On') : phrase('Выкл.', 'Off'); break;
+    case 'api': icon = uo; label = peek.title; detail = peek.subtitle || peek.badge; break;
     case 'download': icon = je; label = phrase('Загружено', 'Downloaded'); detail = peek.file?.name; image = peek.file?.icon; break;
     case 'update': case 'news':
       icon = fr;
@@ -8388,7 +8596,7 @@ function useRuntimeEvents() {
             : t.kind === `ocr`
               ? n.pushPeek({ kind: `ocr`, text: t.text })
               : t.kind === `qr`
-                ? n.pushPeek({ kind: `qr`, text: t.text, url: t.url })
+                ? n.pushPeek({ kind: `qr`, text: t.text, url: t.url, wifi: t.wifi })
                 : n.pushPeek({ kind: `color`, hex: t.hex, rgb: t.rgb, history: t.history });
         }),
         T(`audio:state`, ({ state: t, reason: n }) => {
@@ -8452,6 +8660,18 @@ function useRuntimeEvents() {
         T(`island:note`, (t) => e.getState().pushPeek({ kind: `done`, label: t })),
         T(`obs:state`, (t) => e.setState({ obs: t })),
         T(`agents:update`, (t) => e.setState({ agents: t })),
+        T(`api:pills`, (t) => e.setState({ apiPills: Array.isArray(t) ? t : [] })),
+        T(`api:card`, (t) => {
+          if (t && typeof t.title === `string` && t.title.trim()) {
+            e.getState().pushPeek({
+              kind: `api`,
+              title: t.title,
+              subtitle: typeof t.subtitle === `string` ? t.subtitle : ``,
+              badge: typeof t.badge === `string` ? t.badge : ``,
+              tone: typeof t.tone === `string` ? t.tone : `info`,
+            });
+          }
+        }),
         T(`agents:card`, (t) => {
           c()?.agentsStatus !== !1 && e.getState().pushPeek({ kind: `agent`, agent: t });
         }),
@@ -8767,6 +8987,8 @@ function IslandApp() {
         } else if (payload?.phase === `arrive`) {
           setMonitorMove({ phase: `arrive`, dir: payload.direction === `left` ? -1 : 1 });
           timer = window.setTimeout(() => setMonitorMove(null), 420);
+        } else if (payload?.phase === `cancel`) {
+          setMonitorMove(null);
         }
       });
       return () => {
@@ -8914,17 +9136,19 @@ function IslandApp() {
     }, []),
     (0, ReactRuntime.useLayoutEffect)(() => {
       if (placementDragging) return;
-      let e = 0,
-        t = "",
-        lastSentAt = 0,
+      const islandEl = document.querySelector("[data-island]");
+      if (!islandEl) return;
+      const sampleInterval = placed ? 32 : 55;
+      let frame = 0,
+        lastKey = "",
+        lastMeasuredAt = null,
         reportSequence = 0,
         disposed = false,
         activeUntil = performance.now() + 700;
-      const sendRect = (r, args, settling) => {
+      const sendRect = (args, settling) => {
         const key = [...args, settling ? 1 : 0, window.innerWidth, window.innerHeight].join(",");
-        if (key === t) return;
-        t = key;
-        lastSentAt = performance.now();
+        if (key === lastKey) return;
+        lastKey = key;
         const sequence = ++reportSequence;
         void u.reportRect(...args.slice(0, 9), settling, ...args.slice(9)).then(result => {
           if (disposed || sequence !== reportSequence) return;
@@ -8941,7 +9165,7 @@ function IslandApp() {
           }
         }).catch(() => {});
       };
-      const measureArgs = (islandEl, r, preExpand) => {
+      const measureArgs = (r, preExpand) => {
         const attachment = islandEl.querySelector(":scope > [data-attached-character]");
         const inset = name => Math.max(0, Math.min(128, Number(attachment?.dataset[name]) || 0));
         const snow = islandEl.querySelector(":scope > [data-holiday-effects]");
@@ -8964,35 +9188,29 @@ function IslandApp() {
           Math.max(inset('attachmentBottom'), snowBottom, paintBottom, direction === 'down' ? spectrumBottom : 0),
           Math.max(inset('attachmentLeft'), direction === 'left' ? liquidBleed : 0), paintTop, previewWidth];
       };
-      const n = () => {
-        e = 0;
+      const sampleRect = (now, settled, preExpand, rect = islandEl.getBoundingClientRect()) => {
+        lastMeasuredAt = now;
+        sendRect(measureArgs(rect, preExpand), settled);
+      };
+      const tick = () => {
+        frame = 0;
         if (disposed) return;
-        const nowMs = performance.now();
-        const islandEl = document.querySelector("[data-island]");
-        const r = islandEl?.getBoundingClientRect();
-        if (r && islandEl) {
-          const isSettled = nowMs >= activeUntil;
-          if (isSettled) {
-            sendRect(r, measureArgs(islandEl, r, false), true);
-            return;
-          }
-          // Pre-expand region immediately on first frame; throttle mid-spring hit-rect updates to avoid IPC/DWM stalls.
-          if (lastSentAt === 0 || nowMs - lastSentAt >= (placed ? 32 : 55)) {
-            sendRect(r, measureArgs(islandEl, r, lastSentAt === 0), false);
-          }
+        const now = performance.now();
+        const settled = now >= activeUntil;
+        // Reserve the first frame and report the settled rect. Read layout only
+        // at the native reporting cadence while the spring is moving.
+        if (settled || lastMeasuredAt === null || now - lastMeasuredAt >= sampleInterval) {
+          sampleRect(now, settled, !settled && lastMeasuredAt === null);
         }
-        if (nowMs < activeUntil) {
-          e = requestAnimationFrame(n);
-        }
+        if (!settled) frame = requestAnimationFrame(tick);
       };
       const wake = (ms = 650) => {
         if (disposed) return;
         activeUntil = Math.max(activeUntil, performance.now() + ms);
-        if (!e) e = requestAnimationFrame(n);
+        if (!frame) frame = requestAnimationFrame(tick);
       };
-      if (placed) n();
+      if (placed) tick();
       else wake(700);
-      const islandEl = document.querySelector("[data-island]");
       const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => wake(550)) : null;
       if (ro && islandEl) ro.observe(islandEl);
       const mo = typeof MutationObserver === 'function' && islandEl
@@ -9009,20 +9227,19 @@ function IslandApp() {
       window.addEventListener('resize', onResize);
       const onPull = () => wake(235);
       window.addEventListener('woods-pull-rect', onPull);
-      const onSideTrackRect = () => {
-        const islandEl = document.querySelector('[data-island]');
-        if (!islandEl) return;
-        const r = islandEl.getBoundingClientRect();
-        sendRect(r, measureArgs(islandEl, r, false), performance.now() >= activeUntil);
+      const onSideTrackRect = ({ detail }) => {
+        if (detail?.owner !== islandEl) return;
+        const now = performance.now();
+        sampleRect(now, now >= activeUntil, false, detail.rect);
       };
       window.addEventListener(SIDE_TRACK_RECT, onSideTrackRect);
       const unlistenDpiRect = subscribeEvent('island:dpi-changed', () => {
-        t = "";
+        lastKey = "";
         wake(700);
       });
       return () => {
         disposed = true;
-        if (e) cancelAnimationFrame(e);
+        if (frame) cancelAnimationFrame(frame);
         ro?.disconnect();
         mo?.disconnect();
         window.removeEventListener('resize', onResize);
@@ -9287,6 +9504,9 @@ function IslandApp() {
   (document.body.style.background = `transparent`),
   (0, br.createRoot)(document.getElementById(`root`)).render(
     (0, jsxRuntime.jsx)(ReactRuntime.StrictMode, {
-      children: (0, jsxRuntime.jsx)(ee, { children: (0, jsxRuntime.jsx)(IslandApp, {}) }),
+      children: (0, jsxRuntime.jsx)(ErrorBoundary, {
+        name: `island-root`,
+        children: (0, jsxRuntime.jsx)(ee, { children: (0, jsxRuntime.jsx)(IslandApp, {}) }),
+      }),
     }),
   ));

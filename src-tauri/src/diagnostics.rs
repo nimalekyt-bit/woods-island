@@ -38,3 +38,76 @@ pub fn summary(state: &AppState) -> Value {
     json!({"version":env!("CARGO_PKG_VERSION"),"os":format!("Windows {}",std::env::consts::ARCH),
         "webview":tauri::webview_version().unwrap_or_else(|_|"unavailable".into()),"webAi":crate::webai::status(),"modules":modules,"recovery":recovery})
 }
+
+fn sanitize_log_line(line: &str) -> String {
+    let mut out = line.to_owned();
+    let lower = out.to_ascii_lowercase();
+    if let Some(pos) = lower.find("bearer ") {
+        let start = pos + "bearer ".len();
+        let end = out[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}'))
+            .map(|offset| start + offset)
+            .unwrap_or(out.len());
+        out.replace_range(start..end, "[redacted]");
+    }
+    for marker in ["api_key=", "apikey=", "token=", "authorization:", "sk-"] {
+        let low = out.to_ascii_lowercase();
+        if let Some(pos) = low.find(marker) {
+            let start = if marker == "sk-" { pos } else { pos + marker.len() };
+            let end = out[start..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | '&'))
+                .map(|offset| start + offset)
+                .unwrap_or(out.len());
+            if end > start {
+                out.replace_range(start..end, "[redacted]");
+            }
+        }
+    }
+    out
+}
+
+pub fn text_report(app: &tauri::AppHandle, state: &AppState) -> String {
+    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut lines = Vec::new();
+    lines.push(format!("Woods Island v{}", env!("CARGO_PKG_VERSION")));
+    lines.push(format!("OS: Windows {} | WebView2: {}", std::env::consts::ARCH, tauri::webview_version().unwrap_or_else(|_| "unavailable".into())));
+    let ocr_langs = crate::capture::ocr_available_languages()
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v["tag"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|e| format!("unavailable ({e})"));
+    lines.push(format!("OCR languages: {} (setting: {})", if ocr_langs.is_empty() { "none" } else { &ocr_langs }, settings["ocrLanguage"].as_str().unwrap_or("auto")));
+    let monitors = app.available_monitors().map(|m| m.len()).unwrap_or(0);
+    lines.push(format!("Monitors: {monitors}"));
+    let flags = [
+        "moduleMedia", "moduleShelf", "moduleLauncher", "moduleWeather",
+        "showDownloads", "steamDownloads", "epicDownloads", "showPrivacy",
+        "obsStatus", "discordRpc", "localApiEnabled", "snowScreen",
+    ];
+    let enabled_summary = flags
+        .iter()
+        .map(|key| format!("{key}={}", settings[*key].as_bool().map(|b| if b { "on" } else { "off" }).unwrap_or("default")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    lines.push(format!("Modules: {enabled_summary}"));
+    let hotkey_errors = state.hotkey_errors.lock().unwrap_or_else(|e| e.into_inner()).len();
+    lines.push(format!("Hotkey errors: {hotkey_errors}"));
+    let recovery = crate::storage::recovery_warnings().len();
+    lines.push(format!("Recovery warnings: {recovery}"));
+    lines.push(String::new());
+    lines.push("Recent app.log (last 40 lines):".into());
+    let log_path = crate::storage::get_storage_dir().join("app.log");
+    match std::fs::read_to_string(&log_path) {
+        Ok(content) => {
+            let tail: Vec<&str> = content.lines().rev().take(40).collect();
+            for line in tail.into_iter().rev() {
+                lines.push(sanitize_log_line(line));
+            }
+        }
+        Err(_) => lines.push("(app.log unavailable)".into()),
+    }
+    lines.join("\n")
+}

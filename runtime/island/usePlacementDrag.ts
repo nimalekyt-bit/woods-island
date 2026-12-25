@@ -38,7 +38,7 @@ export function usePlacementDrag(enabled: boolean, setPressing: (pressing: boole
     skipClick.current = true;
     void invoke('island_placement_drag', { grabX: pending.grabX, grabY: pending.grabY }).then(started => {
       if (!started && press.current === pending) stop();
-    }).catch(stop);
+    }).catch(() => { if (press.current === pending) stop(); });
   };
   return {
     onPointerDownCapture(event: React.PointerEvent<HTMLElement>) {

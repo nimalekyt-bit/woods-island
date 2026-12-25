@@ -14,6 +14,8 @@ export interface Settings {
   snowFall: boolean;
   snowCap: boolean;
   snowScreen: boolean;
+  snowFollowHideApps: boolean;
+  snowHideForApps: string[];
   garland: string;
   hideInFullscreen: boolean;
   mediaHidden: string[];
@@ -140,6 +142,7 @@ export interface Settings {
   moduleMedia: boolean;
   moduleShelf: boolean;
   moduleLauncher: boolean;
+  launcherFocusExisting: boolean;
   moduleControls: boolean;
   controlsNet: string;
   vpnCustomName: string;
@@ -159,6 +162,8 @@ export interface Settings {
   showCaps: boolean;
   showDownloads: boolean;
   steamDownloads: boolean;
+  epicDownloads: boolean;
+  ocrLanguage: string;
   obsStatus: boolean;
   obsPort: number;
   discordRpc: boolean;
@@ -219,6 +224,8 @@ export interface Settings {
   weatherUnits: string;
   showWeather: boolean;
   weatherAlerts: boolean;
+  localApiEnabled: boolean;
+  localApiPort: number;
 }
 export interface RustCommands {
   window_diagnostics: { args: { snapshot?: boolean | null }; result: JsonValue };
@@ -281,7 +288,9 @@ export interface RustCommands {
   launcher_edit_link: { args: { id?: string | null; link?: string | null; name?: string | null; icon?: JsonValue | null }; result: Array<JsonValue> };
   launcher_remove: { args: { id?: string | null }; result: Array<JsonValue> };
   launcher_reorder: { args: { ids?: Array<string> | null }; result: Array<JsonValue> };
-  launcher_launch: { args: { id?: string | null }; result: boolean };
+  launcher_launch: { args: { id?: string | null; forceNew?: boolean | null }; result: boolean };
+  launcher_launch_admin: { args: { id?: string | null }; result: boolean };
+  launcher_edit_item: { args: { id?: string | null; name?: string | null; icon?: JsonValue | null }; result: Array<JsonValue> };
   launcher_link_icon: { args: { link?: string | null }; result: string | null };
   launcher_pick_icon: { args: {  }; result: string | null };
   launcher_groups_get: { args: {  }; result: string };
@@ -379,6 +388,8 @@ export interface RustCommands {
   discord_rpc_reconnect: { args: {  }; result: boolean };
   discord_rpc_test: { args: { mode?: string | null }; result: boolean };
   discord_rpc_focus_sync: { args: { json: string }; result: boolean };
+  local_api_status: { args: {  }; result: JsonValue };
+  local_api_regenerate_token: { args: {  }; result: JsonValue };
   run_shell: { args: { shell?: string | null; command?: string | null }; result: boolean };
   quit: { args: {  }; result: void };
   restart_island: { args: {  }; result: boolean };
@@ -393,6 +404,8 @@ export interface RustCommands {
   upload_key_status: { args: {  }; result: boolean };
   upload_key_set: { args: { key: string }; result: boolean };
   diagnostics_summary: { args: {  }; result: JsonValue };
+  diagnostics_report: { args: {  }; result: string };
+  frontend_log_error: { args: { source: string; message: string; stack?: string | null }; result: void };
   timer_get: { args: {  }; result: string };
   timer_set: { args: { json?: string | null }; result: boolean };
   reminders_get: { args: {  }; result: string };
@@ -406,7 +419,7 @@ export interface RustCommands {
   chat_set: { args: { json?: string | null }; result: boolean };
   color_history: { args: {  }; result: Array<string> };
   color_pick: { args: { x?: number | null; y?: number | null }; result: string };
-  color_patch: { args: { x?: number | null; y?: number | null; radius?: number | null }; result: JsonValue };
+  color_patch: { args: { x?: number | null; y?: number | null; radius?: number | null }; result: Array<number> };
   picker_size: { args: {  }; result: JsonValue };
   pick_sound: { args: {  }; result: string | null };
   chime: { args: { sound?: string | null }; result: boolean };
@@ -422,6 +435,7 @@ export interface RustCommands {
   record_begin: { args: { x?: number | null; y?: number | null; w?: number | null; h?: number | null; format?: string | null }; result: boolean };
   record_stop: { args: {  }; result: boolean };
   ocr_file: { args: { path?: string | null }; result: string };
+  ocr_languages: { args: {  }; result: Array<JsonValue> };
   upload_image: { args: { path?: string | null }; result: string };
   editor_open: { args: { path?: string | null }; result: boolean };
   editor_save: { args: { dataUrl?: string | null; copy?: boolean | null }; result: boolean };

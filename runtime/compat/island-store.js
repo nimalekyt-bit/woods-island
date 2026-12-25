@@ -330,6 +330,7 @@ var useIslandStore = ce((e, t) => ({
     vpnAsk: 0,
     obs: null,
     agents: [],
+    apiPills: [],
     textSeed: null,
     chatService: ue(),
     webAiActive: !1,

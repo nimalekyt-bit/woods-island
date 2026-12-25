@@ -186,6 +186,26 @@ impl Canvas {
         };
         RECT { left, top, right: left + w, bottom: top + h }
     }
+
+    fn body_at_landing(self, target: RECT, (width, height): (i32, i32)) -> RECT {
+        let centered = |start: i32, end: i32, size: i32, min: i32, max: i32| {
+            let center = start + (end - start) / 2;
+            (center - size / 2).clamp(min, (max - size).max(min))
+        };
+        // The body keeps its live dimensions until the placement is committed.
+        // Align its attached edge and its along-edge center to the guide.
+        let left = match self.placement.edge {
+            Edge::Left => target.left,
+            Edge::Right => target.right - width,
+            _ => centered(target.left, target.right, width, self.bounds.left, self.bounds.right),
+        };
+        let top = match self.placement.edge {
+            Edge::Top => target.top,
+            Edge::Bottom => target.bottom - height,
+            _ => centered(target.top, target.bottom, height, self.bounds.top, self.bounds.bottom),
+        };
+        RECT { left, top, right: left + width, bottom: top + height }
+    }
 }
 
 fn canvas_on_surface(placement: Placement, area: RECT, scale: f64, flush: bool, clearance: i32, lane: i32) -> Canvas {
@@ -539,7 +559,7 @@ impl DragRuntime {
         self.moved |= (cursor.0 - drag.start.0).abs().max((cursor.1 - drag.start.1).abs()) >= 5;
         if !down || cancel {
             let (patch, to) = if !cancel && self.moved {
-                let landing = layout.landing(drag.size, scale, drag.notch, drag.bottom_pad);
+                let landing = layout.body_at_landing(target, (local_grip(drag.size.0), local_grip(drag.size.1)));
                 (Some(json!({"positionMode": position.edge.name(), "positionX": layout.placement.x, "positionY": layout.placement.y,
                     "positionFlush": drag.flush || (position.edge != Edge::Floating && flush),
                     "offsetX": 0, "monitor": monitor.name().cloned().unwrap_or_default()})),
@@ -555,7 +575,7 @@ impl DragRuntime {
         }
         if self.moved { self.move_window(hwnd, origin); }
         if let Some((_, screen)) = &self.screen {
-            self.guides.preview(hwnd, screen, scale, target, position.edge, centered, drag.notch);
+            self.guides.preview(hwnd, screen, scale, target, position.edge, centered, drag.notch && layout.flush);
         }
         true
     }
@@ -672,6 +692,23 @@ mod tests {
         assert_eq!(Placement::from_drag(area, (940, 969), (949, 963), 1., position.edge).edge, Edge::Floating);
         assert_eq!(Placement::from_drag(area, (17, 1020), (21, 1012), 1., Edge::Left).edge, Edge::Left);
         assert_eq!(Placement::from_drag(area, (25, 1027), (21, 1012), 1., Edge::Left).edge, Edge::Bottom);
+    }
+
+    #[test]
+    fn turning_at_a_corner_settles_against_the_guide_with_live_dimensions() {
+        let area = screen_bounds(-1920, 0, 1920, 1080);
+        let screen = Screen { bounds: area, work: area, dpi: 1.5, bar: None };
+        let side = screen.resolve(Placement { edge: Edge::Right, x: 1., y: 0.02 }, true, 1.5);
+        let guide = side.landing((52., 128.), 1.5, true, 18.);
+        let body = side.body_at_landing(guide, (264, 51));
+        assert_eq!(body.right, guide.right);
+        assert!((body.top + body.bottom - guide.top - guide.bottom).abs() <= 2);
+
+        let bottom = screen.resolve(Placement { edge: Edge::Bottom, x: 0.98, y: 1. }, true, 1.5);
+        let guide = bottom.landing((176., 34.), 1.5, true, 18.);
+        let body = bottom.body_at_landing(guide, (52, 128));
+        assert_eq!(body.bottom, guide.bottom);
+        assert!((body.left + body.right - guide.left - guide.right).abs() <= 2);
     }
 
     #[test]

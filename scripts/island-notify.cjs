@@ -18,14 +18,46 @@ const dataDirectory =
 const events = path.join(dataDirectory, "agents");
 const answers = path.join(events, "answers");
 
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // brief retry backoff for Windows file lock contention
+  }
+}
 function atomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
+  const suffix = `${process.pid}.${crypto.randomBytes(3).toString("hex")}`;
+  const temporary = `${file}.${suffix}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(value), {
     encoding: "utf8",
     mode: 0o600,
   });
-  fs.renameSync(temporary, file);
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.renameSync(temporary, file);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (
+        error &&
+        (error.code === "EPERM" ||
+          error.code === "EBUSY" ||
+          error.code === "EACCES") &&
+        attempt < 2
+      ) {
+        sleepSync(25);
+        continue;
+      }
+      break;
+    }
+  }
+  try {
+    fs.unlinkSync(temporary);
+  } catch {
+    // ignore cleanup errors
+  }
+  throw lastError;
 }
 function readPayload() {
   const last = argv[argv.length - 1];
@@ -66,11 +98,18 @@ function agentRecord(
   hook = payload.hook_event_name || event,
 ) {
   const at = Date.now();
+  const firstWorkspace = Array.isArray(payload.workspacePaths)
+    ? payload.workspacePaths[0]
+    : "";
   const session =
     payload.session_id ||
+    payload.conversationId ||
     payload["thread-id"] ||
     payload.thread_id ||
     payload.sessionID ||
+    payload.cwd ||
+    payload.directory ||
+    firstWorkspace ||
     "default";
   const id = crypto
     .createHash("sha256")
@@ -94,7 +133,10 @@ function agentRecord(
   const gone = ["SessionEnd", "session.deleted"].includes(hook);
   const error =
     ["session.error", "session.execution.failed"].includes(hook) ||
-    payload.is_error === true;
+    payload.is_error === true ||
+    (source === "antigravity" &&
+      (payload.terminationReason === "ERROR" ||
+        (typeof payload.error === "string" && payload.error.trim().length > 0)));
   return {
     id,
     agent: source,
@@ -107,14 +149,16 @@ function agentRecord(
           : waiting
             ? "waiting"
             : "working",
-    project: projectName(payload.cwd || payload.directory),
+    project: projectName(payload.cwd || payload.directory || firstWorkspace),
     message: text(
       payload.message ||
         payload["last-assistant-message"] ||
         payload.last_assistant_message ||
         payload.error?.message ||
         payload.error?.data?.message ||
-        payload.tool_name,
+        (typeof payload.error === "string" && payload.error) ||
+        payload.tool_name ||
+        payload.toolCall?.name,
     ),
     at,
   };
@@ -259,11 +303,22 @@ function decisionFor(response, ask, toolInput) {
 }
 
 async function main() {
-  if (!["claude", "codex", "opencode"].includes(provider))
+  if (!["claude", "codex", "opencode", "hermes", "deepseek", "antigravity"].includes(provider))
     throw new Error("Unknown agent provider");
   const payload = readPayload();
-  const hook = flag("--event") || payload.hook_event_name || event;
+  const hook = flag("--event") || payload.hook_event_name || payload.hookEventName || event;
   const record = agentRecord(payload, provider, hook);
+  if (provider === "antigravity") {
+    emit(payload, provider, hook);
+    const out =
+      hook === "PreToolUse"
+        ? { decision: "allow" }
+        : hook === "Stop"
+          ? { decision: "stop" }
+          : {};
+    process.stdout.write(JSON.stringify(out));
+    return;
+  }
   const isQuestion =
     provider === "claude" && payload.tool_name === "AskUserQuestion";
   if (isQuestion && !validQuestions(payload.tool_input?.questions)) {

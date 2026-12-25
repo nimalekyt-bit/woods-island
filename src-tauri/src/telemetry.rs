@@ -193,7 +193,13 @@ fn parse_chromium_prefs_download_dir(text:&str)->Option<PathBuf>{
 fn discover_browser_download_folders()->Vec<PathBuf>{
     let mut found=Vec::new();
     if let Some(roaming)=std::env::var_os("APPDATA").map(PathBuf::from){
-        for profiles in [roaming.join("Mozilla\\Firefox\\Profiles"),roaming.join("zen\\Profiles")]{
+        for profiles in [
+            roaming.join("Mozilla\\Firefox\\Profiles"),
+            roaming.join("zen\\Profiles"),
+            roaming.join("librewolf\\Profiles"),
+            roaming.join("Waterfox\\Profiles"),
+            roaming.join("Floorp\\Profiles"),
+        ]{
             if let Ok(entries)=std::fs::read_dir(&profiles){
                 for entry in entries.flatten().take(16){
                     let prefs=entry.path().join("prefs.js");
@@ -203,10 +209,18 @@ fn discover_browser_download_folders()->Vec<PathBuf>{
                 }
             }
         }
-        let opera=roaming.join("Opera Software\\Opera Stable\\Preferences");
-        if let Ok(text)=std::fs::read_to_string(&opera){
-            if let Some(dir)=parse_chromium_prefs_download_dir(&text){found.push(dir);}
+        for opera in [
+            roaming.join("Opera Software\\Opera Stable\\Preferences"),
+            roaming.join("Opera Software\\Opera GX Stable\\Preferences"),
+        ]{
+            if let Ok(text)=std::fs::read_to_string(&opera){
+                if let Some(dir)=parse_chromium_prefs_download_dir(&text){found.push(dir);}
+            }
         }
+    }
+    if let Some(dl)=default_downloads_folder(){
+        let tg=dl.join("Telegram Desktop");
+        if tg.is_dir(){found.push(tg);}
     }
     if let Some(local)=std::env::var_os("LOCALAPPDATA").map(PathBuf::from){
         for user_data in [
@@ -268,7 +282,7 @@ fn ignored(name:&str,settings:&Value)->bool{
 fn partial_name(name:&str)->Option<String>{
     let lower=name.to_lowercase();for suffix in PARTIAL_SUFFIXES{if lower.ends_with(suffix){return Some(name[..name.len()-suffix.len()].to_owned());}}None
 }
-const PARTIAL_SUFFIXES: [&str;8] = [".crdownload",".part",".partial",".download",".!qb",".!ut",".!bt",".~"];
+const PARTIAL_SUFFIXES: [&str;12] = [".crdownload",".part",".partial",".download",".opdownload",".fdmdownload",".aria2",".!qb",".!ut",".!bt",".bc!",".~"];
 #[derive(Clone,Debug)]
 struct FileState{size:u64,modified:Option<SystemTime>,created:Option<SystemTime>,stable:u8,done:bool,moved_at:Option<Instant>,owner:crate::file_owners::FileOwner}
 struct Downloads{folders:Vec<PathBuf>,cached_browsers:(Option<Instant>,Vec<PathBuf>),rules:Value,files:HashMap<PathBuf,FileState>,last:Instant,owners:crate::file_owners::Queue,cached_clients:(Option<Instant>,bool)}
@@ -363,7 +377,13 @@ impl Downloads{
                 // A delayed/failed check or a non-torrent writer cannot confirm
                 // completion. Require recent evidence that the file is closed.
                 let closed=file.owner.current==crate::file_owners::Ownership::Closed&&file.owner.fresh(now);
-                if closed{file.done=true;if !hidden{completed.push(json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":name,"size":file.size,"title":null,"icon":null}));}}
+                if closed{
+                    file.done=true;
+                    if !hidden{
+                        let icon=crate::system::icon(&path.to_string_lossy());
+                        completed.push(json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":name,"size":file.size,"title":null,"icon":icon}));
+                    }
+                }
             }
         }
         self.files=observed;active.sort_by(|a,b|a["name"].as_str().cmp(&b["name"].as_str()));(active,completed)
@@ -381,13 +401,14 @@ pub fn cached_privacy() -> Option<Value> {
 pub fn start(app:tauri::AppHandle,state:Arc<crate::AppState>){
     let downloads_app=app.clone();let downloads_state=state.clone();
     let _ = std::thread::Builder::new().name("woods-downloads".into()).spawn(move||{
-        let mut tracker=Downloads::new();let mut steam=crate::steam::Downloads::default();
+        let mut tracker=Downloads::new();let mut steam=crate::steam::Downloads::default();let mut epic=crate::epic::Downloads::default();
         loop{
-            let (show_dl, show_steam, dl_settings) = {
+            let (show_dl, show_steam, show_epic, dl_settings) = {
                 let s = downloads_state.settings.lock().unwrap();
                 (
                     s["showDownloads"].as_bool().unwrap_or(true),
                     s["steamDownloads"].as_bool().unwrap_or(true),
+                    s["epicDownloads"].as_bool().unwrap_or(true),
                     json!({
                         "downloadsDir": s["downloadsDir"],
                         "downloadsIgnore": s["downloadsIgnore"],
@@ -399,6 +420,10 @@ pub fn start(app:tauri::AppHandle,state:Arc<crate::AppState>){
             if show_steam {
                 let (steam_active,steam_done)=steam.poll(true);
                 active.extend(steam_active);completed.extend(steam_done);
+            }
+            if show_epic {
+                let (epic_active,epic_done)=epic.poll(true);
+                active.extend(epic_active);completed.extend(epic_done);
             }
             let active=Value::Array(active);
             let changed = { let mut saved = DOWNLOAD_SNAPSHOT.lock().unwrap_or_else(|e|e.into_inner()); let changed=saved.as_ref()!=Some(&active); if changed { *saved=Some(active.clone()); } changed };

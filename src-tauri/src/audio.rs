@@ -71,15 +71,18 @@ impl Drop for MtaLifetime {
         let _ = unsafe { windows::Win32::System::Com::CoDecrementMTAUsage(self.0) };
     }
 }
-pub struct WinRtApartment;
+pub struct WinRtApartment(bool);
 impl WinRtApartment {
     pub fn new() -> Result<Self, String> {
-        unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) }
-            .map(|_| Self).map_err(|e| e.to_string())
+        match unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) } {
+            Ok(()) => Ok(Self(true)),
+            Err(e) if e.code() == RPC_E_CHANGED_MODE => Ok(Self(false)),
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
 impl Drop for WinRtApartment {
-    fn drop(&mut self) { unsafe { windows::Win32::System::WinRT::RoUninitialize() }; }
+    fn drop(&mut self) { if self.0 { unsafe { windows::Win32::System::WinRT::RoUninitialize() }; } }
 }
 impl ComApartment {
     pub fn new() -> Result<Self, String> {
@@ -91,8 +94,11 @@ impl ComApartment {
 
     pub fn sta() -> Result<Self, String> {
         use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-            .ok().map_err(|error| error.to_string())?;
+        let status = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if status == RPC_E_CHANGED_MODE {
+            return Err("COM thread mode conflict: STA required".into());
+        }
+        status.ok().map_err(|error| error.to_string())?;
         Ok(Self(true))
     }
 }

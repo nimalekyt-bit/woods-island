@@ -228,3 +228,13 @@ pub fn discord_rpc_focus_sync(json: String) -> bool {
     discord_rpc::update_focus_snapshot(&json);
     true
 }
+
+#[tauri::command]
+pub fn local_api_status() -> Value {
+    crate::local_api::status()
+}
+
+#[tauri::command]
+pub fn local_api_regenerate_token() -> Value {
+    crate::local_api::regenerate_token()
+}

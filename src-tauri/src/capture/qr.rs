@@ -73,18 +73,70 @@ fn close_dark(source: &GrayImage) -> GrayImage {
     })
 }
 
-pub fn decode(source: &RgbaImage) -> Result<String, String> {
-    let gray = grayscale(source)?;
-    if let Some(text)=attempt(&gray,false).or_else(||attempt(&gray,true)) { return Ok(text); }
-    let threshold=otsu(&gray);
-    let binary=thresholded(&gray,threshold);
-    if let Some(text)=attempt(&binary,false).or_else(||attempt(&binary,true)) { return Ok(text); }
+fn adaptive_threshold(source: &GrayImage, window: usize, bias: i32) -> GrayImage {
+    let w = source.width() as usize;
+    let h = source.height() as usize;
+    let half = window / 2;
+    // Integral image of size (w + 1) * (h + 1) for O(1) local box mean.
+    let stride = w + 1;
+    let mut integral = vec![0u64; stride * (h + 1)];
+    for y in 0..h {
+        let mut row_sum = 0u64;
+        for x in 0..w {
+            row_sum += u64::from(source.get_pixel(x as u32, y as u32)[0]);
+            integral[(y + 1) * stride + (x + 1)] = integral[y * stride + (x + 1)] + row_sum;
+        }
+    }
+    GrayImage::from_fn(source.width(), source.height(), |x, y| {
+        let x0 = (x as usize).saturating_sub(half);
+        let y0 = (y as usize).saturating_sub(half);
+        let x1 = ((x as usize) + half + 1).min(w);
+        let y1 = ((y as usize) + half + 1).min(h);
+        let area = ((x1 - x0) * (y1 - y0)).max(1) as u64;
+        let sum = integral[y1 * stride + x1] + integral[y0 * stride + x0]
+            - integral[y1 * stride + x0]
+            - integral[y0 * stride + x1];
+        let mean = (sum / area) as i32;
+        let val = i32::from(source.get_pixel(x, y)[0]);
+        Luma([if val <= mean - bias { 0 } else { 255 }])
+    })
+}
+
+fn decode_gray(gray: &GrayImage) -> Option<String> {
+    if let Some(text)=attempt(gray,false).or_else(||attempt(gray,true)) { return Some(text); }
+    let threshold=otsu(gray);
+    let binary=thresholded(gray,threshold);
+    if let Some(text)=attempt(&binary,false).or_else(||attempt(&binary,true)) { return Some(text); }
     let closed=close_dark(&binary);
-    if let Some(text)=attempt(&closed,false).or_else(||attempt(&closed,true)) { return Ok(text); }
+    if let Some(text)=attempt(&closed,false).or_else(||attempt(&closed,true)) { return Some(text); }
+    // Local adaptive threshold recovers QR codes framed by dark/light UI chrome.
+    let win = (gray.width().min(gray.height()) as usize / 8).clamp(15, 63) | 1;
+    for bias in [8i32, -8] {
+        let local = adaptive_threshold(gray, win, bias);
+        if let Some(text)=attempt(&local,false).or_else(||attempt(&local,true)) { return Some(text); }
+    }
     // Fixed thresholds cover strongly coloured finder rings and pale gradients.
     for threshold in [96u8,160,208] {
-        let binary=thresholded(&gray,threshold);
-        if let Some(text)=attempt(&binary,false).or_else(||attempt(&binary,true)) { return Ok(text); }
+        let binary=thresholded(gray,threshold);
+        if let Some(text)=attempt(&binary,false).or_else(||attempt(&binary,true)) { return Some(text); }
+    }
+    None
+}
+
+pub fn decode(source: &RgbaImage) -> Result<String, String> {
+    let gray = grayscale(source)?;
+    if let Some(text) = decode_gray(&gray) { return Ok(text); }
+    let min_side = gray.width().min(gray.height());
+    let max_side = gray.width().max(gray.height());
+    // Small or dense screen QR codes benefit from crisp integer-like upscaling.
+    if min_side < 400 && max_side <= 1024 {
+        let scales: &[u32] = if min_side < 180 { &[2, 3] } else { &[2] };
+        for &factor in scales {
+            let nw = (gray.width() * factor).min(MAX_SIDE);
+            let nh = (gray.height() * factor).min(MAX_SIDE);
+            let up = image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Nearest);
+            if let Some(text) = decode_gray(&up) { return Ok(text); }
+        }
     }
     Err("No QR code found in the selected region".into())
 }
@@ -127,5 +179,21 @@ mod tests {
         assert!(decode(&RgbaImage::from_pixel(96,96,image::Rgba([255,255,255,255]))).is_err());
         let image=RgbaImage::from_pixel(3000,10,image::Rgba([255,255,255,255]));let processed=grayscale(&image).unwrap();
         assert_eq!(processed.width(),MAX_SIDE);assert!(processed.height()>=1);
+    }
+    #[test] fn reads_small_dense_and_dark_framed_qr_codes() {
+        let (normal, text) = fixture("normal", 2);
+        let small = image::imageops::resize(&normal, 72, 72, image::imageops::FilterType::Nearest);
+        assert_eq!(decode(&small).unwrap(), text, "small 72x72 QR");
+        // Embed QR inside a larger dark-mode UI frame where global Otsu struggles.
+        let mut framed = RgbaImage::from_pixel(normal.width() + 260, normal.height() + 260, image::Rgba([18, 20, 24, 255]));
+        image::imageops::overlay(&mut framed, &normal, 130, 130);
+        assert_eq!(decode(&framed).unwrap(), text, "dark-framed QR");
+    }
+    #[test] fn parses_wifi_qr_payload() {
+        let parsed = crate::capture::parse_wifi_qr("WIFI:T:WPA;S:My\\;Net;P:s3cr\\:et;H:false;;").unwrap();
+        assert_eq!(parsed["ssid"], "My;Net");
+        assert_eq!(parsed["password"], "s3cr:et");
+        assert_eq!(parsed["security"], "WPA");
+        assert!(crate::capture::parse_wifi_qr("https://example.com").is_none());
     }
 }

@@ -75,9 +75,14 @@ export function useLivePreview(enabled: boolean) {
     on('weather:update', data => weather.getState().received(data));
     void invoke('bootstrap', {}).then((value: any) => {
       if (!alive) return;
-      store.setState({audio: value.audio, battery: value.battery, caps: value.capsLock, layoutCode: value.layout, vdesk: value.vdesk, privacy: value.privacy, license: freeLicense});
-      if (!shelfObserved) store.setState({shelf: value.shelf});
-      if (!mediaObserved) media.seed(value.media ? normalizeMedia(value.media) : null, value.cover);
+      const privacy = value?.privacy && Array.isArray(value.privacy.mic) && Array.isArray(value.privacy.cam)
+        ? value.privacy
+        : { mic: [], cam: [] };
+      const shelf = Array.isArray(value?.shelf) ? value.shelf : [];
+      const downloads = Array.isArray(value?.downloads) ? value.downloads : [];
+      store.setState({audio: value?.audio ?? null, battery: value?.battery ?? null, caps: Boolean(value?.capsLock), layoutCode: value?.layout ?? '', vdesk: value?.vdesk ?? null, privacy, downloads, license: freeLicense});
+      if (!shelfObserved) store.setState({shelf});
+      if (!mediaObserved) media.seed(value?.media ? normalizeMedia(value.media) : null, value?.cover ?? null);
       setReady(true);
     }).catch(() => {if (alive) setError(true);});
     void invoke('peripherals_get', {}).then(peripherals => {if (alive) store.setState({peripherals});}).catch(() => {});

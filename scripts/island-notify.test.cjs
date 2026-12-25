@@ -34,6 +34,60 @@ test("Codex completion and OpenCode idle preserve real session and project field
     ).state,
     "done",
   );
+  const agWorking = agentRecord(
+    {
+      conversationId: "ag-123",
+      workspacePaths: ["E:\\Workspace\\my-app"],
+      toolCall: { name: "run_command" },
+    },
+    "antigravity",
+    "PreToolUse",
+  );
+  assert.equal(agWorking.agent, "antigravity");
+  assert.equal(agWorking.state, "working");
+  assert.equal(agWorking.project, "my-app");
+  assert.equal(agWorking.message, "run_command");
+  const agDone = agentRecord(
+    { conversationId: "ag-123", terminationReason: "NO_TOOL_CALL" },
+    "antigravity",
+    "Stop",
+  );
+  assert.equal(agDone.state, "done");
+  assert.equal(agDone.id, agWorking.id);
+  const agErr = agentRecord(
+    { conversationId: "ag-123", terminationReason: "ERROR", error: "boom" },
+    "antigravity",
+    "Stop",
+  );
+  assert.equal(agErr.state, "error");
+  assert.equal(agErr.message, "boom");
+});
+
+test("Antigravity hook emits strict protojson allow/stop/empty stdout", async () => {
+  const root = path.join(os.tmpdir(), "woodscorp_obs");
+  await fs.mkdir(root, { recursive: true });
+  const directory = await fs.mkdtemp(path.join(root, "woods-ag-hook-test-"));
+  try {
+    for (const [ev, expectedOut] of [
+      ["PreToolUse", { decision: "allow" }],
+      ["PostToolUse", {}],
+      ["Stop", { decision: "stop" }],
+    ]) {
+      const child = spawn(
+        process.execPath,
+        [path.join(__dirname, "island-notify.cjs"), "--provider", "antigravity", "--event", ev],
+        { env: { ...process.env, WOODS_ISLAND_DATA_DIR: directory }, windowsHide: true },
+      );
+      let output = "";
+      child.stdout.on("data", (chunk) => { output += chunk; });
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.stdin.end(JSON.stringify({ conversationId: "c1", workspacePaths: ["E:\\Proj"], toolCall: { name: "edit_file" } }));
+      assert.equal(await exited, 0);
+      assert.deepEqual(JSON.parse(output), expectedOut);
+    }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("Claude permission waits for a matching reply and emits the native decision", async () => {
@@ -655,4 +709,26 @@ test("A stopped island and malformed question never hold or approve a tool", asy
     },
     { heartbeat: false },
   );
+});
+
+test("Concurrent multi-client sessions isolate record IDs without collisions", () => {
+  const { agentRecord } = require("./island-notify.cjs");
+  const ag1 = agentRecord(
+    { conversationId: "ag-conv-1", cwd: "E:\\Work\\alpha", toolName: "run_command" },
+    "antigravity",
+    "PreToolUse",
+  );
+  const ag2 = agentRecord(
+    { conversationId: "ag-conv-2", cwd: "E:\\Work\\alpha", toolName: "edit_file" },
+    "antigravity",
+    "PreToolUse",
+  );
+  const claudeA = agentRecord({ cwd: "E:\\Work\\backend" }, "claude", "PreToolUse");
+  const claudeB = agentRecord({ cwd: "E:\\Work\\frontend" }, "claude", "PreToolUse");
+  const codex = agentRecord({ session_id: "cx-1", cwd: "E:\\Work\\alpha" }, "codex", "PreToolUse");
+  const ids = new Set([ag1.id, ag2.id, claudeA.id, claudeB.id, codex.id]);
+  assert.equal(ids.size, 5);
+  assert.equal(ag1.agent, "antigravity");
+  assert.equal(claudeA.project, "backend");
+  assert.equal(claudeB.project, "frontend");
 });

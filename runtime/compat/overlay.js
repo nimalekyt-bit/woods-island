@@ -291,6 +291,7 @@ function I({ frame: e, below: r }) {
   let [i, a] = (0, C.useState)(null),
     [o, s] = (0, C.useState)([]),
     c = (0, C.useRef)(null),
+    picked = (0, C.useRef)(!1),
     l = (0, C.useRef)(!1),
     u = () => {
       let e = c.current;
@@ -315,7 +316,7 @@ function I({ frame: e, below: r }) {
       (a({ x: e.clientX, y: e.clientY }), (c.current = { x: e.clientX, y: e.clientY }), u());
     },
     onMouseDown: (e) => {
-      e.button === 0 && n.colorPick(A(e.clientX), j(e.clientY));
+      e.button === 0 && !picked.current && ((picked.current = !0), n.colorPick(A(e.clientX), j(e.clientY)).catch(() => { picked.current = !1; }));
     },
     onContextMenu: (e) => {
       (e.preventDefault(), n.captureCancel());
@@ -443,6 +444,7 @@ function L() {
     return (0, w.jsx)(I, { frame: i, below: s }, h);
   let E = (t) => {
       if (T.current) return;
+      if (e === `qr` && (t.w < 4 || t.h < 4)) return;
       T.current = !0;
       let [r, i, a, o] = t.w < 4 || t.h < 4 ? [0, 0, 1, 1] : [A(t.x), j(t.y), A(t.w), j(t.h)];
       (f(null),

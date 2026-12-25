@@ -1,8 +1,9 @@
 import { React } from '../react';
 import type { ComponentType, ReactNode } from 'react';
 import { H as t } from '../compat/shared.js';
-import { useHolidayClock } from './HolidayEffects';
+import { useHolidayClock, useReducedMotion } from './HolidayEffects';
 import { HOLIDAY_DEFAULTS, recurringDay, holidayDateActive, type HolidaySettings } from './model';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import './holidays.css';
 const LiveStage=React.lazy(()=>import('../compat/stage.js'));
 
@@ -22,7 +23,7 @@ function AnnualDate({value,fallback,onChange,label}: {value?:string;fallback:str
   </span>;
 }
 export function HolidaysSettings({settings,save,Row,Toggle,Choice,Slider}: {
-  settings:HolidaySettings & {style?:string;theme?:string};save:(patch:Partial<HolidaySettings>)=>void;
+  settings:HolidaySettings & {style?:string;theme?:string;reducedMotion?:string;snowFollowHideApps?:boolean;snowHideForApps?:string[]};save:(patch:Partial<HolidaySettings> & {reducedMotion?:string;snowFollowHideApps?:boolean;snowHideForApps?:string[]})=>void;
   Row:ComponentType<{title:string;hint?:string;stacked?:boolean;children:ReactNode}>;
   Toggle:ComponentType<{value:boolean;onChange:(value:boolean)=>void}>;
   Choice:ComponentType<{value:string;onChange:(value:string)=>void;options:{value:string;label:string}[]}>;
@@ -30,14 +31,23 @@ export function HolidaysSettings({settings,save,Row,Toggle,Choice,Slider}: {
 }) {
   const enabled=settings.snow!=='off';
   const today=useHolidayClock();
+  const systemReduced=useReducedMotion();
+  const pausedBySystem=systemReduced&&(settings.reducedMotion??'auto')==='auto';
+  const hideApps=Array.isArray(settings.snowHideForApps)?settings.snowHideForApps:[];
+  const hideAppsKey=hideApps.join(',');
+  const [appsDraft,setAppsDraft]=React.useState(()=>hideApps.join(', '));
+  React.useEffect(()=>{setAppsDraft(hideApps.join(', '));},[hideAppsKey]);
+  const stageSettings=React.useMemo(()=>({...settings,snow:(enabled?'on':'off') as HolidaySettings['snow'],snowScreen:false}),[settings,enabled]);
   const waits=(settings.snow??'auto')==='auto'&&!holidayDateActive(today,settings.snowFrom,settings.snowTo);
   const [fromMonth,fromDay]=recurringDay(settings.snowFrom,HOLIDAY_DEFAULTS.snowFrom).split('-').map(Number);
   const snowDate=new Date(2000,fromMonth-1,fromDay).toLocaleDateString(t('ru-RU','en-US'),{day:'numeric',month:'long'});
   return <div data-holidays-settings className="flex flex-col gap-5">
     <div data-holiday-live-preview className="wi-stage-wrap">
-      <React.Suspense fallback={<div className="grid h-[180px] place-items-center rounded-2xl bg-[#1c1d22] text-[12px] text-white/50">{t('Загружаю остров…','Loading the island…')}</div>}>
-        <LiveStage scene="current" actual live pausable={false} s={{...settings,snow:enabled?'on':'off',snowScreen:false}}/>
-      </React.Suspense>
+      <ErrorBoundary name="holidays-preview" compact>
+        <React.Suspense fallback={<div className="grid h-[180px] place-items-center rounded-2xl bg-[#1c1d22] text-[12px] text-white/50">{t('Загружаю остров…','Loading the island…')}</div>}>
+          <LiveStage scene="current" actual live pausable={false} s={stageSettings}/>
+        </React.Suspense>
+      </ErrorBoundary>
       {waits&&<span data-stage-waits className="absolute right-3 bottom-5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] text-white/75">{t(`На острове — с ${snowDate}`,`On the island from ${snowDate}`)}</span>}
     </div>
     <div className="wi-group-wrap">
@@ -72,7 +82,23 @@ export function HolidaysSettings({settings,save,Row,Toggle,Choice,Slider}: {
         </Row>
         <Row title={t('Сколько снега','How much snow')} hint={t('100% — обычный снег, 300% — метель.','100% is normal snowfall; 300% is a blizzard.')} stacked><Slider value={settings.snowAmount??100} min={25} max={300} step={25} unit="%" onChange={snowAmount=>save({snowAmount})}/></Row>
         <Row title={t('Снег по всему экрану','Snow over the whole screen')} hint={t('Поверх окон, с пропуском щелчков. Исчезает над программой на весь экран.','Above windows, with clicks passing through. Hidden while an app is fullscreen.')}><Toggle value={settings.snowScreen===true} onChange={snowScreen=>save({snowScreen})}/></Row>
+        <Row title={t('Прятать снег в скрытых приложениях','Hide snow for hidden apps')} hint={t('Не показывать снег поверх программ из списка «Скрывать остров».','Pause screen snow over apps in your Hide Island list.')}><Toggle value={settings.snowFollowHideApps!==false} onChange={snowFollowHideApps=>save({snowFollowHideApps})}/></Row>
+        <Row title={t('Исключения снега (процессы)','Snow app exceptions')} hint={t('Список .exe через запятую, например: cs2.exe, blender.exe','Comma-separated .exe names, e.g. cs2.exe, blender.exe')} stacked>
+          <input
+            type="text"
+            value={appsDraft}
+            placeholder="cs2.exe, blender.exe"
+            onChange={event=>setAppsDraft(event.target.value)}
+            onBlur={()=>save({snowHideForApps:appsDraft.split(',').map(s=>s.trim()).filter(Boolean)})}
+            onKeyDown={event=>{if(event.key==='Enter')event.currentTarget.blur();}}
+            className="h-8 w-full rounded-lg bg-white/8 px-3 text-[12px] text-white placeholder:text-white/35 outline-none focus:ring-1 focus:ring-white/30"
+          />
+        </Row>
       </div>
+    </div>}
+    {pausedBySystem&&<div data-reduced-motion-banner className="flex items-center gap-3 rounded-2xl bg-amber-400/10 px-4 py-3 ring-1 ring-amber-300/25">
+      <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-amber-100/90">{t('В Windows отключены эффекты анимации — из-за этого снег и гирлянда сейчас на паузе.','Windows animation effects are turned off, so snow and garland animations are paused.')}</p>
+      <button onClick={()=>save({reducedMotion:'full'})} className="press h-8 shrink-0 rounded-full bg-white px-3 text-[12px] font-semibold text-black hover:bg-white/90">{t('Включить анимацию для острова','Enable animation for Island')}</button>
     </div>}
   </div>;
 }

@@ -647,8 +647,26 @@ impl WindowManager {
                         }
                         let _ = windows::Win32::Foundation::CloseHandle(process);
                     }
+                    // Anti-cheat drivers (BattlEye, Vanguard, EAC) block OpenProcess; fall back to ToolHelp snapshot.
+                    if executable.is_empty() && pid != 0 {
+                        if let Some(name) = crate::system::process_name_by_snapshot(pid) {
+                            executable = name;
+                        }
+                    }
                     if let Ok(mut g) = LAST_FG_PROC.lock() {
                         *g = (fg_raw, pid, executable.clone());
+                    }
+                }
+                if !fullscreen && !desktop {
+                    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+                    if let Ok(state) = SHQueryUserNotificationState() {
+                        if state == QUNS_RUNNING_D3D_FULL_SCREEN && MonitorFromWindow(island, MONITOR_DEFAULTTONEAREST) == monitor {
+                            fullscreen = true;
+                            if fullscreen_monitor.is_null() && GetMonitorInfoW(monitor, &mut info).as_bool() {
+                                let m = info.rcMonitor;
+                                fullscreen_monitor = serde_json::json!([m.left, m.top, m.right, m.bottom]);
+                            }
+                        }
                     }
                 }
             }

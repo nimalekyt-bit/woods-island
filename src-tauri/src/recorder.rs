@@ -75,7 +75,7 @@ pub fn begin(rect:RECT,format:&str,settings:&Value)->Result<Value,String>{
     if format=="mp4"{
         let crf=match settings["recordingQuality"].as_str(){Some("high")=>"18",Some("low")=>"28",_=>"23"};
         command.args(["-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-preset","ultrafast","-crf",crf,"-pix_fmt","yuv420p"]);
-    }else{command.args(["-vf","fps=15,scale=iw:ih:flags=lanczos"]);}
+    }else{command.args(["-vf","fps=15,scale=iw:ih:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3"]);}
     let mut video=command.arg(&video_path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log_file).spawn().map_err(|e|e.to_string())?;
     let stop=Arc::new(AtomicBool::new(false));let mut audio=Vec::new();
     if sound!="none"{audio.push(start_audio(false,temporary.join("system.wav"),stop.clone()));}

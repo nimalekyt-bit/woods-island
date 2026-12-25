@@ -8,8 +8,36 @@ use crate::{
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::HWND;
+
+const MONITOR_LEAVE_TIME: Duration = Duration::from_millis(145);
+
+struct MonitorMove {
+    target: String,
+    direction: &'static str,
+    deadline: Instant,
+    cursor_screen: Option<visibility::Bounds>,
+}
+
+impl MonitorMove {
+    fn cursor_still_on_target(&self, (x, y): (i32, i32)) -> bool {
+        self.cursor_screen.is_none_or(|bounds| {
+            (bounds.left..bounds.right).contains(&x) && (bounds.top..bounds.bottom).contains(&y)
+        })
+    }
+}
+
+fn emit_monitor_move(app: &AppHandle, phase: &str, direction: &str) {
+    let _ = app.emit_to("main", "island:monitor-move", json!({ "phase": phase, "direction": direction }));
+}
+
+fn cancel_monitor_move(app: &AppHandle, pending: &mut Option<MonitorMove>) {
+    if let Some(handoff) = pending.take() {
+        emit_monitor_move(app, "cancel", handoff.direction);
+    }
+}
 
 pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
     // The acceptance runner supplies its own hover/click events. Real desktop
@@ -34,6 +62,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
         let mut last_monitor_name: Option<String> = None;
         let mut last_monitor_x: i32 = 0;
         let mut pending_cursor_monitor: Option<String> = None;
+        let mut monitor_move: Option<MonitorMove> = None;
         let mut allow_edge = false;
         let mut last_cursor_xy: (i32, i32) = (i32::MIN, i32::MIN);
         let mut cursor_still_since = std::time::Instant::now();
@@ -57,21 +86,42 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             } else {
                 25
             };
+            let sleep_ms = monitor_move.as_ref().map_or(sleep_ms, |handoff| {
+                let remaining = handoff.deadline.saturating_duration_since(Instant::now());
+                sleep_ms.min(remaining.as_millis().max(1) as u64)
+            });
             island_drag.wait(sleep_ms);
 
             let hwnd_val = *state.main_hwnd.lock().unwrap();
             let hwnd = match hwnd_val {
                 Some(h) if h != 0 => HWND(h as _),
-                _ => continue,
+                _ => {
+                    cancel_monitor_move(&app, &mut monitor_move);
+                    continue;
+                }
             };
 
             let rect = *state.island_rect.lock().unwrap();
 
             let (cursor_x, cursor_y) = match win::WindowManager::get_cursor_pos() {
                 Some(pos) => pos,
-                None => continue,
+                None => {
+                    cancel_monitor_move(&app, &mut monitor_move);
+                    continue;
+                }
             };
-            if island_drag.poll(&app, &state, hwnd, (cursor_x, cursor_y)) {
+            let dragging = island_drag.poll(&app, &state, hwnd, (cursor_x, cursor_y));
+            let tucked = state.is_tucked.load(Ordering::Relaxed);
+            let hidden = state.is_hidden.load(Ordering::Relaxed);
+            if monitor_move.as_ref().is_some_and(|handoff| {
+                dragging || tucked || hidden || state.is_expanded.load(Ordering::Relaxed)
+                    || !handoff.cursor_still_on_target((cursor_x, cursor_y))
+            }) {
+                cancel_monitor_move(&app, &mut monitor_move);
+                pending_cursor_monitor = None;
+                last_check = None;
+            }
+            if dragging {
                 continue;
             }
             if (cached_settings["positionFlush"] == true ||
@@ -88,7 +138,10 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
 
             let win_rect = match win::WindowManager::get_window_rect(hwnd) {
                 Some(r) => r,
-                None => continue,
+                None => {
+                    cancel_monitor_move(&app, &mut monitor_move);
+                    continue;
+                }
             };
 
             let scale = win::WindowManager::effective_scale(hwnd);
@@ -185,7 +238,8 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             } else {
                 std::time::Duration::from_millis(500)
             };
-            if last_check.is_none_or(|at| at.elapsed() >= check_interval) {
+            let move_due = monitor_move.as_ref().is_some_and(|handoff| Instant::now() >= handoff.deadline);
+            if move_due || last_check.is_none_or(|at| at.elapsed() >= check_interval) {
                 last_check = Some(std::time::Instant::now());
                 let current_ver = SETTINGS_VERSION.load(Ordering::Relaxed);
                 let settings_changed = current_ver != cached_settings_ver;
@@ -243,7 +297,8 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                     settings["fullscreenMoveToOtherMonitor"].as_bool().unwrap_or(false);
                 let fs_monitor_bounds = visibility::Bounds::from_json(&context["fullscreenMonitor"]);
                 let dpi_dirty = win::WindowManager::take_dpi_dirty();
-                if dpi_dirty
+                if move_due
+                    || dpi_dirty
                     || settings_changed
                     || follow_cursor
                     || fullscreen_move
@@ -299,7 +354,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                             preferred
                         };
                     let effective_follow = follow_cursor || cursor_in_secondary_pill;
-                    if let Some(target_idx) = visibility::select_target_monitor(
+                    let target = visibility::select_target_monitor(
                         &descs,
                         effective_preferred,
                         effective_follow,
@@ -307,7 +362,13 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                         fullscreen_move && !rect.expanded,
                         fs_monitor_bounds,
                         rect.expanded,
-                    ) {
+                    );
+                    if monitor_move.as_ref().is_some_and(|handoff| {
+                        target.is_none_or(|idx| descs[idx].name != handoff.target)
+                    }) {
+                        cancel_monitor_move(&app, &mut monitor_move);
+                    }
+                    if let Some(target_idx) = target {
                         let target_name = descs[target_idx].name.clone();
                         let current_active = state.active_monitor.lock().unwrap().clone();
                         let evacuated = fullscreen_move
@@ -323,6 +384,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                                 || settings_changed
                                 || current_active.is_none()
                                 || cursor_in_secondary_pill
+                                || monitor_move.is_some()
                             {
                                 pending_cursor_monitor = None;
                                 true
@@ -336,16 +398,7 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                                 false
                             };
                         if should_switch {
-                            if !follow_cursor && !fullscreen_move && !all_monitors {
-                                *state.active_monitor.lock().unwrap() = None;
-                            } else {
-                                *state.active_monitor.lock().unwrap() = Some(target_name.clone());
-                            }
                             let monitor = &monitors[target_idx];
-                            if evacuated {
-                                // Island moved onto a free monitor, so it is no longer covered by the fullscreen app.
-                                context["fullscreen"] = json!(false);
-                            }
                             let key = format!(
                                 "{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}",
                                 settings["scale"],
@@ -361,68 +414,63 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
                                 monitor.size(),
                                 monitor.scale_factor()
                             );
-                            if dpi_dirty || key != geometry_key {
-                                let moved_monitor = last_monitor_name
-                                    .as_deref()
-                                    .is_some_and(|prev| prev != target_name.as_str());
-                                let move_dir = if monitor.position().x >= last_monitor_x {
-                                    "right"
-                                } else {
-                                    "left"
-                                };
-                                last_monitor_name = Some(target_name.clone());
-                                last_monitor_x = monitor.position().x;
-                                geometry_key = key;
-                                let scale_changed = last_scale_factor > 0.0
-                                    && (monitor.scale_factor() - last_scale_factor).abs() > 0.01;
-                                last_scale_factor = monitor.scale_factor();
-                                // With allMonitors on, both displays already show the pill — hand off instantaneously with zero jump!
-                                if moved_monitor && !all_monitors && !tucked && !hidden {
-                                    let _ = app.emit_to(
-                                        "main",
-                                        "island:monitor-move",
-                                        json!({"phase": "leave", "direction": move_dir}),
+                            if evacuated {
+                                // Do not tuck the pill while leaving a fullscreen display.
+                                context["fullscreen"] = json!(false);
+                            }
+                            let geometry_changed = dpi_dirty || key != geometry_key;
+                            let already_on_target = descs[target_idx].contains_point(
+                                win_rect.left + (win_rect.right - win_rect.left) / 2,
+                                win_rect.top + (win_rect.bottom - win_rect.top) / 2,
+                            );
+                            let animate = geometry_changed && !all_monitors && !tucked && !hidden
+                                && !rect.expanded && !already_on_target
+                                && last_monitor_name.as_deref().is_some_and(|name| name != target_name);
+                            if !animate {
+                                cancel_monitor_move(&app, &mut monitor_move);
+                            }
+                            if animate && monitor_move.is_none() {
+                                let direction = if monitor.position().x >= last_monitor_x { "right" } else { "left" };
+                                emit_monitor_move(&app, "leave", direction);
+                                monitor_move = Some(MonitorMove {
+                                    target: target_name,
+                                    direction,
+                                    deadline: Instant::now() + MONITOR_LEAVE_TIME,
+                                    cursor_screen: (follow_cursor && !evacuated).then(|| descs[target_idx].bounds()),
+                                });
+                            } else if monitor_move.as_ref().is_none_or(|handoff| Instant::now() >= handoff.deadline) {
+                                *state.active_monitor.lock().unwrap() = (follow_cursor || fullscreen_move || all_monitors)
+                                    .then(|| target_name.clone());
+                                if geometry_changed {
+                                    if let Err(e) = geometry::apply_island_geometry(&app, &state) {
+                                        app_log(&format!("Island geometry: {e}"));
+                                        cancel_monitor_move(&app, &mut monitor_move);
+                                    } else {
+                                        let scale_changed = last_scale_factor > 0.0
+                                            && (monitor.scale_factor() - last_scale_factor).abs() > 0.01;
+                                        last_monitor_name = Some(target_name.clone());
+                                        last_monitor_x = monitor.position().x;
+                                        last_scale_factor = monitor.scale_factor();
+                                        geometry_key = key;
+                                        if dpi_dirty || scale_changed {
+                                            let _ = app.emit_to("main", "island:dpi-changed", monitor.scale_factor());
+                                        }
+                                        if let Some(handoff) = monitor_move.take() {
+                                            emit_monitor_move(&app, "arrive", handoff.direction);
+                                        }
+                                    }
+                                }
+                                if all_monitors {
+                                    geometry::sync_multi_monitor_mirrors(
+                                        &app, &state, &target_name, monitor.scale_factor(), fs_monitor_bounds,
                                     );
-                                    std::thread::sleep(std::time::Duration::from_millis(145));
                                 }
-                                if let Err(e) = geometry::apply_island_geometry(&app, &state) {
-                                    app_log(&format!("Island geometry: {e}"));
-                                } else {
-                                    if dpi_dirty || scale_changed {
-                                        let _ = app.emit_to(
-                                            "main",
-                                            "island:dpi-changed",
-                                            monitor.scale_factor(),
-                                        );
-                                    }
-                                    if moved_monitor && !all_monitors && !tucked && !hidden {
-                                        let _ = app.emit_to(
-                                            "main",
-                                            "island:monitor-move",
-                                            json!({"phase": "arrive", "direction": move_dir}),
-                                        );
-                                    }
+                                if settings["launcherDock"].as_bool().unwrap_or(false) {
+                                    geometry::sync_side_dock(
+                                        &app, &state, monitor.position().x, monitor.position().y,
+                                        monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor(),
+                                    );
                                 }
-                            }
-                            if all_monitors {
-                                geometry::sync_multi_monitor_mirrors(
-                                    &app,
-                                    &state,
-                                    &target_name,
-                                    monitor.scale_factor(),
-                                    fs_monitor_bounds,
-                                );
-                            }
-                            if settings["launcherDock"].as_bool().unwrap_or(false) {
-                                geometry::sync_side_dock(
-                                    &app,
-                                    &state,
-                                    monitor.position().x,
-                                    monitor.position().y,
-                                    monitor.size().width as i32,
-                                    monitor.size().height as i32,
-                                    monitor.scale_factor(),
-                                );
                             }
                         }
                     }
@@ -456,4 +504,24 @@ pub(crate) fn start(app: AppHandle, state: Arc<AppState>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_handoff_can_be_cancelled_on_its_way_to_a_left_monitor() {
+        let mut handoff = MonitorMove {
+            target: "left monitor".into(),
+            direction: "left",
+            deadline: Instant::now() + MONITOR_LEAVE_TIME,
+            cursor_screen: Some(visibility::Bounds { left: -1920, top: 0, right: 0, bottom: 1080 }),
+        };
+        assert!(handoff.cursor_still_on_target((-1, 540)));
+        assert!(!handoff.cursor_still_on_target((0, 540)));
+        assert!(!handoff.cursor_still_on_target((-1921, 540)));
+        handoff.cursor_screen = None;
+        assert!(handoff.cursor_still_on_target((0, 540)), "Fullscreen evacuation is independent of the cursor");
+    }
 }

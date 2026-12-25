@@ -19,6 +19,14 @@ pub(super) const CODEX_EVENTS: &[&str] = &[
     "Stop",
     "SessionEnd",
 ];
+pub(super) const ANTIGRAVITY_EVENTS: &[&str] = &[
+    "SessionStart",
+    "PreInvocation",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+];
+const ANTIGRAVITY_HOOK_KEY: &str = "woods-island";
 const LAUNCHER: &str = include_str!("../../../scripts/woods-agent-launch.ps1");
 
 fn literal(text: &str) -> String {
@@ -40,7 +48,9 @@ pub(super) fn command(
     provider: &str,
     event: &str,
 ) -> Result<String, String> {
-    if !["claude", "codex"].contains(&provider) || !CLAUDE_EVENTS.contains(&event) {
+    if !["claude", "codex", "hermes", "deepseek", "antigravity"].contains(&provider)
+        || !(CLAUDE_EVENTS.contains(&event) || ANTIGRAVITY_EVENTS.contains(&event))
+    {
         return Err("Unknown agent hook".into());
     }
     let node = node.to_string_lossy();
@@ -235,6 +245,77 @@ pub(super) fn status(
     }
 }
 
+pub(super) fn antigravity_mutate(
+    config: &mut Value,
+    on: bool,
+    commands: &HashMap<String, String>,
+) -> Result<(), String> {
+    let mut next = config.clone();
+    let object = next
+        .as_object_mut()
+        .ok_or("Antigravity hooks.json must be an object")?;
+    object.remove(ANTIGRAVITY_HOOK_KEY);
+    if on {
+        let cmd = |event: &str| -> Result<Value, String> {
+            Ok(json!({
+                "type": "command",
+                "command": commands.get(event).ok_or("Missing hook command")?,
+                "timeout": 10
+            }))
+        };
+        object.insert(
+            ANTIGRAVITY_HOOK_KEY.into(),
+            json!({
+                "enabled": true,
+                "SessionStart": [cmd("SessionStart")?],
+                "PreInvocation": [cmd("PreInvocation")?],
+                "PreToolUse": [{ "matcher": "*", "hooks": [cmd("PreToolUse")?] }],
+                "PostToolUse": [{ "matcher": "*", "hooks": [cmd("PostToolUse")?] }],
+                "Stop": [cmd("Stop")?]
+            }),
+        );
+    }
+    *config = next;
+    Ok(())
+}
+
+pub(super) fn antigravity_status(
+    config: &Value,
+    commands: Option<&HashMap<String, String>>,
+) -> &'static str {
+    let Some(entry) = config.get(ANTIGRAVITY_HOOK_KEY).and_then(Value::as_object) else {
+        return "off";
+    };
+    let Some(commands) = commands else {
+        return "old";
+    };
+    let flat_ok = ["SessionStart", "PreInvocation", "Stop"].iter().all(|event| {
+        entry.get(*event).and_then(Value::as_array).is_some_and(|list| {
+            list.iter().any(|item| {
+                item["type"] == "command"
+                    && item["command"].as_str() == commands.get(*event).map(String::as_str)
+            })
+        })
+    });
+    let grouped_ok = ["PreToolUse", "PostToolUse"].iter().all(|event| {
+        entry.get(*event).and_then(Value::as_array).is_some_and(|groups| {
+            groups.iter().any(|group| {
+                group["hooks"].as_array().is_some_and(|list| {
+                    list.iter().any(|item| {
+                        item["type"] == "command"
+                            && item["command"].as_str() == commands.get(*event).map(String::as_str)
+                    })
+                })
+            })
+        })
+    });
+    if flat_ok && grouped_ok {
+        "on"
+    } else {
+        "old"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +435,19 @@ mod tests {
         );
         assert_eq!(config["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 125);
         assert!(config["hooks"]["SessionEnd"].is_array());
+    }
+    #[test]
+    fn antigravity_hooks_preserve_foreign_entries_and_hermes_commands_work() {
+        let ag_cmds = commands("antigravity", ANTIGRAVITY_EVENTS);
+        let mut config = json!({"my-other-hook":{"enabled":true,"Stop":[{"type":"command","command":"echo hi"}]}});
+        antigravity_mutate(&mut config, true, &ag_cmds).unwrap();
+        assert_eq!(antigravity_status(&config, Some(&ag_cmds)), "on");
+        assert_eq!(config["woods-island"]["PreToolUse"][0]["matcher"], "*");
+        assert!(config["woods-island"]["Stop"][0]["command"].is_string());
+        antigravity_mutate(&mut config, false, &ag_cmds).unwrap();
+        assert_eq!(antigravity_status(&config, Some(&ag_cmds)), "off");
+        assert!(config["my-other-hook"]["enabled"].as_bool().unwrap());
+        assert!(command(Path::new("node.exe"), bridge(), Path::new("data"), "hermes", "Stop").is_ok());
+        assert!(command(Path::new("node.exe"), bridge(), Path::new("data"), "deepseek", "Stop").is_ok());
     }
 }

@@ -1,6 +1,7 @@
 import { jf, Nf, Ff, Lf, zf, Vf, Uf, Gf, qf, Yf, Zf, $f, tp, rp, ap, sp, lp, dp, pp, hp, _p, yp, xp, Cp, Tp } from "./home-icons.js";
 import { AudioGlyph } from '../components/AudioGlyph';
 import { CallStatusPill } from '../components/CallStatusPill';
+import { AgentPillBadge, ActiveAgentsStrip } from '../agents/brand';
 import { TrackArtwork } from '../components/TrackArtwork';
 import { AudioMixer } from '../controls/AudioMixer';
 import { CompactIndicators } from '../controls/CompactIndicators';
@@ -1533,63 +1534,13 @@ function nm() {
     ],
   });
 }
-var rm = { claude: `Claude Code`, codex: `Codex`, opencode: `opencode` };
 function im() {
-  return useIslandStore((e) => e.settings?.agentsStatus !== !1 && e.license.pro && e.agents.length > 0);
+  return useIslandStore((e) => e.settings?.agentsStatus !== !1 && e.license.pro && Array.isArray(e.agents) && e.agents.length > 0);
 }
 function am() {
-  let e = useIslandStore((e) => e.agents),
-    t = [`waiting`, `working`, `done`].find((t) => e.some((e) => e.state === t));
-  if (!t) return null;
-  let n = e.map((e) => {
-    let t =
-      e.state === `waiting`
-        ? r(`ждёт ответа`, `waits for an answer`)
-        : e.state === `working`
-          ? r(`работает`, `is working`)
-          : r(`закончил`, `is done`);
-    return `${rm[e.agent] ?? e.agent} ${t}${e.project ? ` · ${e.project}` : ``}`;
-  }).join(`
-`);
-  return (0, jsxRuntime.jsxs)(`span`, {
-    "data-agent-badge": t,
-    title: n,
-    className: `relative grid size-4 shrink-0 place-items-center`,
-    children: [
-      t === `working` &&
-        (0, jsxRuntime.jsxs)(`svg`, {
-          className: `absolute inset-0 animate-spin [animation-duration:1.1s]`,
-          viewBox: `0 0 16 16`,
-          "aria-hidden": !0,
-          children: [
-            (0, jsxRuntime.jsx)(`circle`, {
-              cx: `8`,
-              cy: `8`,
-              r: `6`,
-              fill: `none`,
-              stroke: `color-mix(in srgb, var(--color-ink) 18%, transparent)`,
-              strokeWidth: `2`,
-            }),
-            (0, jsxRuntime.jsx)(`path`, {
-              d: `M8 2 A6 6 0 0 1 14 8`,
-              fill: `none`,
-              stroke: `#c4a7ff`,
-              strokeWidth: `2`,
-              strokeLinecap: `round`,
-            }),
-          ],
-        }),
-      t === `waiting` &&
-        (0, jsxRuntime.jsx)(`span`, {
-          className: `size-[8px] animate-pulse rounded-full bg-[#ffb340] shadow-[0_0_7px_rgb(255_179_64/0.9)]`,
-        }),
-      t === `done` &&
-        (0, jsxRuntime.jsx)(`span`, {
-          className: `grid size-4 animate-[agent-done_0.35s_cubic-bezier(0.3,1.5,0.5,1)] place-items-center rounded-full bg-emerald-400 text-neutral-950`,
-          children: (0, jsxRuntime.jsx)(we, { size: 11, strokeWidth: 3 }),
-        }),
-    ],
-  });
+  let e = useIslandStore((e) => e.agents);
+  if (!Array.isArray(e) || e.length === 0) return null;
+  return (0, jsxRuntime.jsx)(AgentPillBadge, { agents: e, en: r(`ru`, `en`) === `en` });
 }
 function om() {
   let e = useIslandStore((e) => e.downloads);
@@ -1646,15 +1597,15 @@ function om() {
 }
 function sm() {
   let e = useIslandStore((e) => e.settings?.showPrivacy !== !1),
-    t = useIslandStore((t) => e && t.privacy.mic.length > 0),
+    t = useIslandStore((t) => e && (t.privacy?.mic?.length ?? 0) > 0),
     n = useIslandStore((e) => e.audio?.micMuted === !0),
-    r = useIslandStore((t) => e && t.privacy.cam.length > 0),
+    r = useIslandStore((t) => e && (t.privacy?.cam?.length ?? 0) > 0),
     i = useIslandStore(
       (e) => e.settings?.obsStatus === !0 && !!e.obs && (e.obs.recording || e.obs.streaming),
     ),
     a = im(),
     extra = useIslandStore(e => compactIndicatorWidth(e.settings,e.peripherals)),
-    o = useIslandStore((e) => e.downloads.length > 0 && e.settings?.downloadsInPill === `badge`);
+    o = useIslandStore((e) => (Array.isArray(e.downloads) ? e.downloads.length : 0) > 0 && e.settings?.downloadsInPill === `badge`);
   return !t && !r && !i && !a && !o && !extra
     ? null
     : (0, jsxRuntime.jsxs)(`span`, {
@@ -1849,6 +1800,7 @@ function fm() {
       : (0, jsxRuntime.jsx)(jp, { height: 15 }),
   });
 }
+const EMPTY_API_PILLS = [];
 function pm() {
   let e = be(),
     t = ne(),
@@ -1866,13 +1818,23 @@ function pm() {
     ),
     l = useIslandStore(
       (e) =>
-        (e.settings?.showPrivacy !== !1 && (e.privacy.mic.length > 0 || e.privacy.cam.length > 0)) ||
+        (e.settings?.showPrivacy !== !1 && ((e.privacy?.mic?.length ?? 0) > 0 || (e.privacy?.cam?.length ?? 0) > 0)) ||
         (e.settings?.obsStatus === !0 && !!e.obs && (e.obs.recording || e.obs.streaming)) ||
-        (e.settings?.agentsStatus !== !1 && e.agents.length > 0) ||
-        (e.downloads.length > 0 && e.settings?.downloadsInPill === `badge`) || compactIndicatorWidth(e.settings,e.peripherals)>0,
+        (e.settings?.agentsStatus !== !1 && (Array.isArray(e.agents) ? e.agents.length : 0) > 0) ||
+        ((Array.isArray(e.downloads) ? e.downloads.length : 0) > 0 && e.settings?.downloadsInPill === `badge`) || compactIndicatorWidth(e.settings,e.peripherals)>0,
     ),
     hasCompact = useIslandStore((e) => compactIndicatorWidth(e.settings, e.peripherals) > 0),
-    u = useIslandStore((e) => (e.settings?.moduleShelf === !1 ? 0 : e.shelf.length)),
+    u = useIslandStore((e) => (e.settings?.moduleShelf === !1 ? 0 : Array.isArray(e.shelf) ? e.shelf.length : 0)),
+    apiPills = useIslandStore((e) => (Array.isArray(e.apiPills) ? e.apiPills : EMPTY_API_PILLS)),
+    apiBadge =
+      apiPills.length > 0 &&
+      (0, jsxRuntime.jsx)(`span`, {
+        "data-api-pills": !0,
+        title: apiPills.map((item) => item.tooltip || item.text).join(` · `),
+        style: { maxWidth: 112 },
+        className: `truncate rounded-full bg-white/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-ink`,
+        children: apiPills[0].text,
+      }),
     p = lm() && (0, jsxRuntime.jsx)(cm, {}),
     m = o && (0, jsxRuntime.jsx)($p, {}),
     h = s && (0, jsxRuntime.jsx)(em, { battery: s }),
@@ -1881,7 +1843,11 @@ function pm() {
       (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
         children: [c && (0, jsxRuntime.jsx)(dm, {}), u > 0 && (0, jsxRuntime.jsx)(gm, { count: u })],
       }),
-    v = l && (0, jsxRuntime.jsx)(sm, {}),
+    v =
+      (l || apiBadge) &&
+      (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
+        children: [l && (0, jsxRuntime.jsx)(sm, {}), apiBadge],
+      }),
     y =
       a &&
       (0, jsxRuntime.jsxs)(`span`, {
@@ -2377,7 +2343,7 @@ function zm() {
 }
 const Bm = MediaTitle;
 function Vm() {
-  let e = useIslandStore((e) => (e.settings?.moduleShelf === !1 ? 0 : e.shelf.length)),
+  let e = useIslandStore((e) => (e.settings?.moduleShelf === !1 ? 0 : Array.isArray(e.shelf) ? e.shelf.length : 0)),
     t = useIslandStore((e) => e.settings?.showClock !== !1),
     n = useIslandStore((e) => (e.settings?.showBattery === !1 ? null : e.battery)),
     r = gf(),
@@ -3492,11 +3458,16 @@ function ch() {
     e.close());
 }
 function lh({ item: e, small: t = !1 }) {
-  return e.icon
+  let [broken, setBroken] = (0, ReactRuntime.useState)(!1);
+  (0, ReactRuntime.useEffect)(() => {
+    setBroken(!1);
+  }, [e.icon]);
+  return e.icon && !broken
     ? (0, jsxRuntime.jsx)(`img`, {
         src: e.icon,
         alt: ``,
         draggable: !1,
+        onError: () => setBroken(!0),
         className: `wi-launcher-icon ${t ? `size-[15px]` : `size-8`}`,
       })
     : fe(e.path)
@@ -3506,9 +3477,9 @@ function lh({ item: e, small: t = !1 }) {
           children: e.name.slice(0, 1),
         });
 }
-function uh(e, t) {
+function uh(e, t, event) {
   (i
-    .launcherLaunch(e.id)
+    .launcherLaunch(e.id, Boolean(event?.shiftKey))
     .catch((e) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(e) })),
     t && !matchMedia(`(prefers-reduced-motion: reduce)`).matches
       ? (t.animate(
@@ -3539,6 +3510,8 @@ function Launcher() {
     [p, m] = (0, ReactRuntime.useState)(null),
     [addPickerOpen, setAddPickerOpen] = (0, ReactRuntime.useState)(false),
     [ctxMenu, setCtxMenu] = (0, ReactRuntime.useState)(null),
+    [renamingItem, setRenamingItem] = (0, ReactRuntime.useState)(null),
+    [renameDraft, setRenameDraft] = (0, ReactRuntime.useState)(``),
     h = (0, ReactRuntime.useRef)(null),
     g = (0, ReactRuntime.useRef)(!1),
     _ = (0, ReactRuntime.useRef)(!1),
@@ -3739,8 +3712,8 @@ function Launcher() {
     oe = () => {
       ((h.current = null), g.current && useIslandStore.getState().setHoldOpen(!1), c(null));
     },
-    se = (e, t) => {
-      g.current || uh(e, t);
+    se = (e, t, ev) => {
+      g.current || uh(e, t, ev);
     },
     T = (e) => ({
       onPointerDown: (t) => re(t, e),
@@ -3798,7 +3771,9 @@ function Launcher() {
       o(null);
       if (p || addPickerOpen) ce();
       let wrapBox = v.current?.getBoundingClientRect();
-      let left = wrapBox ? Math.max(4, Math.min(wrapBox.width - 178, ev.clientX - wrapBox.left - 80)) : 8;
+      let menuW = 192;
+      let maxLeft = wrapBox ? Math.max(4, wrapBox.width - menuW - 4) : 8;
+      let left = wrapBox ? Math.max(4, Math.min(maxLeft, ev.clientX - wrapBox.left - 80)) : 8;
       setCtxMenu({ item, left });
     },
     openLinkEditor = (item) => {
@@ -3905,7 +3880,7 @@ function Launcher() {
                       (0, jsxRuntime.jsx)(`button`, {
                         title: e.name,
                         className: ge,
-                        onClick: (t) => uh(e, t.currentTarget),
+                        onClick: (t) => uh(e, t.currentTarget, t),
                         onContextMenu: (t) => de(t, e),
                         children: (0, jsxRuntime.jsx)(lh, { item: e }),
                       }),
@@ -4088,16 +4063,86 @@ function Launcher() {
             }),
           ],
         }),
+      renamingItem &&
+        (0, jsxRuntime.jsxs)(`form`, {
+          "data-launcher-rename-bar": !0,
+          onSubmit: (ev) => {
+            ev.preventDefault();
+            let trimmed = renameDraft.trim();
+            if (!trimmed) return setRenamingItem(null);
+            let targetId = renamingItem.id;
+            setRenamingItem(null);
+            useIslandStore.getState().setHoldOpen(!1);
+            void i
+              .launcherEditItem(targetId, trimmed, null)
+              .then((list) => useIslandStore.setState({ launcher: list }))
+              .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }));
+          },
+          style: {
+            position: `absolute`,
+            bottom: `calc(100% + 6px)`,
+            left: 4,
+            right: 4,
+            zIndex: 46,
+            padding: 8,
+            borderRadius: 14,
+            background: `var(--color-sheet)`,
+            border: `1px solid var(--color-line)`,
+            boxShadow: `0 14px 34px rgba(0, 0, 0, 0.45)`,
+            display: `flex`,
+            alignItems: `center`,
+            gap: 6,
+          },
+          children: [
+            (0, jsxRuntime.jsx)(`input`, {
+              autoFocus: !0,
+              value: renameDraft,
+              maxLength: 64,
+              spellCheck: !1,
+              onChange: (ev) => setRenameDraft(ev.target.value),
+              onKeyDown: (ev) => {
+                if (ev.key === `Escape`) {
+                  ev.stopPropagation();
+                  setRenamingItem(null);
+                  useIslandStore.getState().setHoldOpen(!1);
+                }
+              },
+              placeholder: r(`Название ярлыка`, `Shortcut name`),
+              className: `h-7 min-w-0 flex-1 rounded-lg bg-white/[0.08] px-2 text-[12px] text-ink outline-none focus:ring-1 focus:ring-white/25`,
+            }),
+            (0, jsxRuntime.jsx)(`button`, {
+              type: `submit`,
+              className: `press h-7 shrink-0 rounded-full bg-white px-2.5 text-[11.5px] font-semibold text-black`,
+              children: r(`Ок`, `OK`),
+            }),
+            (0, jsxRuntime.jsx)(`button`, {
+              type: `button`,
+              onClick: () => {
+                setRenamingItem(null);
+                useIslandStore.getState().setHoldOpen(!1);
+              },
+              className: `press grid size-7 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-white/10 hover:text-ink`,
+              children: (0, jsxRuntime.jsx)(Ee, { size: 12 }),
+            }),
+          ],
+        }),
       ctxMenu &&
         (0, jsxRuntime.jsxs)(`div`, {
           "data-launcher-ctx-menu": !0,
+          tabIndex: -1,
+          onKeyDown: (ev) => {
+            if (ev.key === `Escape`) {
+              ev.stopPropagation();
+              setCtxMenu(null);
+            }
+          },
           onMouseLeave: () => setCtxMenu(null),
           style: {
             position: `absolute`,
             bottom: `calc(100% + 6px)`,
             left: ctxMenu.left,
             zIndex: 45,
-            minWidth: 168,
+            width: 192,
             padding: 5,
             borderRadius: 14,
             background: `var(--color-sheet)`,
@@ -4112,6 +4157,86 @@ function Launcher() {
               className: `truncate px-2 py-1 text-[10.5px] font-semibold text-ink-3`,
               children: ctxMenu.item.name,
             }),
+            !fe(ctxMenu.item.path) &&
+              (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
+                children: [
+                  (0, jsxRuntime.jsx)(`button`, {
+                    type: `button`,
+                    "data-launcher-ctx-new": !0,
+                    onClick: () => {
+                      let id = ctxMenu.item.id;
+                      setCtxMenu(null);
+                      void i
+                        .launcherLaunch(id, !0)
+                        .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }));
+                    },
+                    className: `press flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ink hover:bg-white/10`,
+                    children: r(`Открыть новое окно`, `Open new window`),
+                  }),
+                  (0, jsxRuntime.jsx)(`button`, {
+                    type: `button`,
+                    "data-launcher-ctx-admin": !0,
+                    onClick: () => {
+                      let id = ctxMenu.item.id;
+                      setCtxMenu(null);
+                      void i
+                        .launcherLaunchAdmin(id)
+                        .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }));
+                    },
+                    className: `press flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ink hover:bg-white/10`,
+                    children: r(`Запустить от администратора`, `Run as administrator`),
+                  }),
+                  (0, jsxRuntime.jsx)(`button`, {
+                    type: `button`,
+                    "data-launcher-ctx-reveal": !0,
+                    onClick: () => {
+                      let targetPath = ctxMenu.item.path;
+                      setCtxMenu(null);
+                      void i
+                        .openPath(targetPath, !0)
+                        .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }));
+                    },
+                    className: `press flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ink hover:bg-white/10`,
+                    children: r(`Показать в папке`, `Show in folder`),
+                  }),
+                  (0, jsxRuntime.jsx)(`button`, {
+                    type: `button`,
+                    "data-launcher-ctx-rename": !0,
+                    onClick: () => {
+                      let target = ctxMenu.item;
+                      setCtxMenu(null);
+                      setRenameDraft(target.name || ``);
+                      setRenamingItem(target);
+                      useIslandStore.getState().setHoldOpen(!0);
+                      i.takeFocus();
+                    },
+                    className: `press flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ink hover:bg-white/10`,
+                    children: r(`Переименовать`, `Rename`),
+                  }),
+                  (0, jsxRuntime.jsx)(`button`, {
+                    type: `button`,
+                    "data-launcher-ctx-icon": !0,
+                    onClick: () => {
+                      let targetId = ctxMenu.item.id;
+                      setCtxMenu(null);
+                      useIslandStore.setState({ asking: !0 });
+                      void i
+                        .launcherPickIcon()
+                        .then((img) => {
+                          if (!img) return null;
+                          return i.launcherEditItem(targetId, null, { kind: `image`, value: img });
+                        })
+                        .then((list) => {
+                          if (list) useIslandStore.setState({ launcher: list });
+                        })
+                        .catch((err) => useIslandStore.getState().pushPeek({ kind: `error`, message: String(err) }))
+                        .finally(() => useIslandStore.setState({ asking: !1 }));
+                    },
+                    className: `press flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ink hover:bg-white/10`,
+                    children: r(`Сменить иконку`, `Change icon`),
+                  }),
+                ],
+              }),
             (() => {
               let idx = e.findIndex((x) => String(x.id) === String(ctxMenu.item.id));
               return (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
@@ -4493,6 +4618,7 @@ function Home() {
     className: `home-scroll flex h-full min-h-0 flex-col gap-2.5`,
     children: [
       activeCall?.active && (0, jsxRuntime.jsx)(CallStatusPill, { call: activeCall, ru }),
+      (0, jsxRuntime.jsx)(ActiveAgentsStrip, {}),
       n.main
         ? (0, jsxRuntime.jsxs)(`div`, {
             className: `flex min-h-0 flex-1 gap-2.5`,

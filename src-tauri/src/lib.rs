@@ -17,6 +17,7 @@ pub mod telemetry;
 mod file_owners;
 pub mod peripherals;
 pub mod steam;
+pub mod epic;
 pub mod notes;
 pub mod ai;
 mod ai_http;
@@ -43,6 +44,7 @@ pub mod watchdog;
 pub mod phone;
 pub mod snow_surface;
 pub mod appbar;
+pub mod local_api;
 pub mod clips;
 pub mod diagnostics;
 pub mod calendar;
@@ -184,6 +186,8 @@ fn default_settings() -> Value {
     "snowFall": true,
     "snowCap": true,
     "snowScreen": false,
+    "snowFollowHideApps": true,
+    "snowHideForApps": [],
     "garland": "off",
     "hideInFullscreen": true,
     "mediaHidden": [],
@@ -310,6 +314,7 @@ fn default_settings() -> Value {
     "moduleMedia": true,
     "moduleShelf": true,
     "moduleLauncher": true,
+    "launcherFocusExisting": true,
     "moduleControls": true,
     "controlsNet": "auto",
     "vpnCustomName": "",
@@ -329,6 +334,8 @@ fn default_settings() -> Value {
     "showCaps": true,
     "showDownloads": true,
     "steamDownloads": true,
+    "epicDownloads": true,
+    "ocrLanguage": "auto",
     "obsStatus": false,
     "obsPort": 4455,
     "discordRpc": false,
@@ -388,7 +395,9 @@ fn default_settings() -> Value {
     "weatherLon": 0,
     "weatherUnits": "metric",
     "showWeather": true,
-    "weatherAlerts": true
+    "weatherAlerts": true,
+    "localApiEnabled": false,
+    "localApiPort": 47821
 }"###).expect("Valid default settings JSON")
 }
 
@@ -647,6 +656,7 @@ fn settings_set(settings:Option<Value>,app:AppHandle,state:tauri::State<'_, Arc<
    tauri::async_runtime::spawn(async move{if !weather_settings["weatherCity"].as_str().unwrap_or_default().is_empty(){let result=weather::forecast(&weather_settings,false).await;let current=weather_state.settings.lock().unwrap().clone();if ["weatherCity","weatherLat","weatherLon","weatherUnits","weatherUtcOffset","weatherTimezone"].iter().any(|key|current[*key]!=weather_settings[*key]){return;}match result{Ok(data)=>{let _=weather_app.emit("weather:update",data);},Err(error)=>{let _=weather_app.emit("weather:error",error);}}}});
  }
  if patch.as_object().unwrap().keys().any(|k|k.starts_with("discordRpc")||k=="character"||k=="language") {discord_rpc::notify();}
+ if patch.as_object().unwrap().keys().any(|k|k=="localApiEnabled"||k=="localApiPort") {local_api::configure(&updated);}
  *state.hotkey_errors.lock().unwrap()=warnings.clone();let _=app.emit("settings:changed",updated);warnings
 }
 
@@ -1198,6 +1208,18 @@ fn upload_key_status()->bool{storage::load_secret("upload").is_some_and(|key|!ke
 fn upload_key_set(key:String)->Result<bool,String>{storage::save_secret("upload",key.trim())?;Ok(!key.trim().is_empty())}
 #[tauri::command]
 async fn diagnostics_summary(state:tauri::State<'_,Arc<AppState>>)->Result<Value,String>{let state=state.inner().clone();tauri::async_runtime::spawn_blocking(move||diagnostics::summary(&state)).await.map_err(|_|"Diagnostics unavailable".into())}
+#[tauri::command]
+async fn diagnostics_report(app:AppHandle,state:tauri::State<'_,Arc<AppState>>)->Result<String,String>{let state=state.inner().clone();tauri::async_runtime::spawn_blocking(move||diagnostics::text_report(&app,&state)).await.map_err(|_|"Diagnostics unavailable".into())}
+#[tauri::command]
+fn frontend_log_error(source:String,message:String,stack:Option<String>){
+    let clean_source:String=source.chars().take(64).collect();
+    let clean_msg:String=message.chars().take(500).collect();
+    app_log(&format!("[frontend:{clean_source}] {clean_msg}"));
+    if let Some(st)=stack.filter(|s|!s.trim().is_empty()){
+        let truncated:String=st.chars().take(1500).collect();
+        app_log(&format!("[frontend:{clean_source}:stack] {truncated}"));
+    }
+}
 
 #[tauri::command]
 fn timer_get(state: tauri::State<'_, Arc<AppState>>) -> String {
@@ -1270,15 +1292,46 @@ pub(crate) fn set_webview_memory_low(app: &AppHandle, label: &str, low: bool) {
     }
 }
 
-pub(crate) fn suspend_hidden_webview(app: &AppHandle, label: &str) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+static OVERLAY_WANTS_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn resume_webview(app: &AppHandle, label: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use windows_core_webview::Interface;
-    set_webview_memory_low(app, label, true);
+    if label == "overlay" {
+        OVERLAY_WANTS_VISIBLE.store(true, Ordering::SeqCst);
+    }
+    set_webview_memory_low(app, label, false);
     if let Some(view) = app.get_webview(label) {
         let _ = view.with_webview(|platform| unsafe {
             if let Ok(core) = platform.controller().CoreWebView2() {
                 if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
-                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core3.Resume();
+                }
+            }
+        });
+    }
+}
+
+pub(crate) fn suspend_hidden_webview(app: &AppHandle, label: &str) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+    use windows_core_webview::Interface;
+    let is_overlay = label == "overlay";
+    if is_overlay {
+        OVERLAY_WANTS_VISIBLE.store(false, Ordering::SeqCst);
+    }
+    set_webview_memory_low(app, label, true);
+    if let Some(view) = app.get_webview(label) {
+        let _ = view.with_webview(move |platform| unsafe {
+            if let Ok(core) = platform.controller().CoreWebView2() {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let completed_core = core3.clone();
+                    let handler = TrySuspendCompletedHandler::create(Box::new(move |_, _| {
+                        // A new capture can overtake the asynchronous suspension completion.
+                        if is_overlay && OVERLAY_WANTS_VISIBLE.load(Ordering::SeqCst) {
+                            let _ = completed_core.Resume();
+                        }
+                        Ok(())
+                    }));
                     let _ = core3.TrySuspend(&handler);
                 }
             }
@@ -1355,7 +1408,7 @@ pub(crate) fn register_hotkeys(app:&AppHandle,settings:&Value)->Vec<String>{
     let Some(text)=value.as_str().filter(|s|!s.is_empty())else{continue;};
     let shortcut=match text.parse::<Shortcut>(){Ok(shortcut)=>shortcut,Err(_)=>{errors.push(format!("Invalid launcher shortcut: {text}"));continue;}};
     if manager.is_registered(shortcut){errors.push(format!("Duplicate shortcut: {text}"));continue;}
-    let id=id.clone();if let Err(error)=manager.on_shortcut(shortcut,move|app,_,event|{if event.state==ShortcutState::Pressed{if let Err(error)=commands::launcher_shelf::launcher_launch(Some(id.clone()),app.state::<Arc<AppState>>()){let _=app.emit("island:warn",error);}}}){errors.push(format!("{text}: {error}"));}
+    let id=id.clone();if let Err(error)=manager.on_shortcut(shortcut,move|app,_,event|{if event.state==ShortcutState::Pressed{if let Err(error)=commands::launcher_shelf::launcher_launch(Some(id.clone()),None,app.state::<Arc<AppState>>()){let _=app.emit("island:warn",error);}}}){errors.push(format!("{text}: {error}"));}
  }
  errors
 }
@@ -1594,6 +1647,7 @@ pub fn run() {
             }
             obs::start_loop(app.handle().clone(), state_clone.clone());
             agents::start(app.handle().clone());
+            local_api::start(app.handle().clone(), &state_clone.settings.lock().unwrap().clone());
             start_update_monitor(app.handle().clone(), state_clone.clone());
             ui_patches::recover_unready(app.handle().clone());
             notifications::start(app.handle().clone(), state_clone.clone());
@@ -1675,6 +1729,8 @@ pub fn run() {
             commands::launcher_shelf::launcher_remove,
             commands::launcher_shelf::launcher_reorder,
             commands::launcher_shelf::launcher_launch,
+            commands::launcher_shelf::launcher_launch_admin,
+            commands::launcher_shelf::launcher_edit_item,
             commands::launcher_shelf::launcher_link_icon,
             commands::launcher_shelf::launcher_pick_icon,
             commands::launcher_shelf::launcher_groups_get,
@@ -1772,6 +1828,8 @@ pub fn run() {
             commands::integrations::discord_rpc_reconnect,
             commands::integrations::discord_rpc_test,
             commands::integrations::discord_rpc_focus_sync,
+            commands::integrations::local_api_status,
+            commands::integrations::local_api_regenerate_token,
             run_shell,
             quit,
             restart_island,
@@ -1786,6 +1844,8 @@ pub fn run() {
             upload_key_status,
             upload_key_set,
             diagnostics_summary,
+            diagnostics_report,
+            frontend_log_error,
             timer_get,
             timer_set,
             reminders_get,
@@ -1815,6 +1875,7 @@ pub fn run() {
             commands::capture::record_begin,
             commands::capture::record_stop,
             commands::capture::ocr_file,
+            commands::capture::ocr_languages,
             commands::capture::upload_image,
             commands::capture::editor_open,
             commands::capture::editor_save,

@@ -70,8 +70,19 @@ pub fn attach_paths(paths: Option<Vec<String>>) -> Value {
 }
 
 #[tauri::command]
-pub fn attach_pick() -> Result<Value, String> {
-    system::pick_files().map(|paths| ai::attachment_paths(&paths))
+pub async fn attach_pick() -> Result<Value, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("woods-file-dialog".into())
+        .spawn(move || {
+            let _ = tx.send(system::pick_files().map(|paths| ai::attachment_paths(&paths)));
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "File dialog thread closed".to_owned())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

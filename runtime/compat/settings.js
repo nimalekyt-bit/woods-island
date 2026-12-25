@@ -49,6 +49,10 @@ import {
 } from '../settings/SettingsChrome';
 import { SECTION_META } from '../settings/search-index';
 import { DiscordSettings, DiscordIcon } from '../settings/DiscordSettings';
+import { LocalApiSettings } from '../settings/LocalApiSettings';
+import { OcrSettings } from '../settings/OcrSettings';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { AgentAvatar, AgentStatusPill, agentBrand, agentCssVars } from '../agents/brand';
 const WoodsSettingLabel = WoodsReact.createContext('');
 const WoodsShortcutBindings = WoodsReact.createContext([]);
 // Compatibility application source; migrate components incrementally.
@@ -820,13 +824,19 @@ function K({ id: e, title: t, description: desc, anchors, onAnchor, stage: n, ch
     className: `flex flex-col gap-4`,
     children: [
       (0, U.jsx)(SectionHeader, { title: t, description: resolvedDesc, anchors, onAnchor }),
-      (!e || e === i) && n,
-      plain || grouped
-        ? r
-        : (0, U.jsx)(`div`, {
-            className: `wi-setting-card`,
-            children: r,
-          }),
+      (0, U.jsxs)(ErrorBoundary, {
+        name: `settings-${e || `section`}`,
+        resetKey: i,
+        children: [
+          (!e || e === i) && n,
+          plain || grouped
+            ? r
+            : (0, U.jsx)(`div`, {
+                className: `wi-setting-card`,
+                children: r,
+              }),
+        ],
+      }),
     ],
   });
 }
@@ -1450,29 +1460,37 @@ function kt({ pro: e }) {
                     : i === `off`
                       ? n(`не подключён`, `not connected`)
                       : `…`,
-        o = `h-8 shrink-0 rounded-lg bg-white/[0.08] px-3 text-[12px] hover:bg-white/[0.12] disabled:opacity-40`;
+        o = `h-8 shrink-0 rounded-lg bg-white/[0.08] px-3 text-[12px] hover:bg-white/[0.12] disabled:opacity-40`,
+        brand = agentBrand(t),
+        avatarState = i === `on` ? `done` : i === `old` || i === `taken` ? `waiting` : `idle`,
+        hint = n(brand.hintRu, brand.hintEn);
       return (0, U.jsxs)(`div`, {
         "data-agent-connector": t,
         "data-state": i ?? ``,
-        className: `flex flex-col gap-1.5`,
+        className: `wi-agent-settings-card`,
+        style: agentCssVars(t),
         children: [
           (0, U.jsxs)(`div`, {
             className: `flex items-center gap-3`,
             children: [
-              (0, U.jsxs)(`span`, {
-                className: `min-w-0 flex-1 text-[12.5px] text-white/80`,
+              (0, U.jsx)(AgentAvatar, { agent: t, state: avatarState, size: `sm` }),
+              (0, U.jsxs)(`div`, {
+                className: `min-w-0 flex-1`,
                 children: [
-                  (0, U.jsx)(`span`, { className: `font-medium text-white/90`, children: r }),
-                  ` ·`,
-                  ` `,
-                  (0, U.jsx)(`span`, {
-                    className:
-                      i === `on`
-                        ? `text-emerald-300/90`
-                        : i === `old` || i === `taken`
-                          ? `text-amber-200/80`
-                          : `text-white/45`,
-                    children: a,
+                  (0, U.jsxs)(`div`, {
+                    className: `flex min-w-0 items-center gap-2`,
+                    children: [
+                      (0, U.jsx)(`span`, { className: `truncate text-[13px] font-semibold text-white/92`, children: r }),
+                      (0, U.jsx)(AgentStatusPill, {
+                        state: i === `on` ? `done` : i === `old` || i === `taken` ? `waiting` : `idle`,
+                        en: n_is_en(),
+                        label: a,
+                      }),
+                    ],
+                  }),
+                  (0, U.jsx)(`div`, {
+                    className: `mt-0.5 truncate text-[11px] text-white/45`,
+                    children: hint,
                   }),
                 ],
               }),
@@ -1524,6 +1542,7 @@ function kt({ pro: e }) {
       u(`opencode`, `opencode`, t?.opencode),
       u(`hermes`, `Hermes`, t?.hermes),
       u(`deepseek`, `DeepSeek Harness`, t?.deepseek),
+      u(`antigravity`, `Antigravity`, t?.antigravity),
       (0, U.jsx)(`div`, {
         "data-codex-hook-trust": !0,
         className: `text-[11.5px] leading-snug text-white/45`,
@@ -1535,8 +1554,8 @@ function kt({ pro: e }) {
       (0, U.jsx)(`div`, {
         className: `text-[11.5px] leading-snug text-white/40`,
         children: n(
-          `Woods Island добавляет хуки в ~/.claude/settings.json и ~/.codex/hooks.json. Другие хуки и программа notify сохраняются. У opencode — наш плагин woods-island.js в ~/.config/opencode/plugins. Копии изменённых файлов сохраняются рядом. Действует для новых сессий.`,
-          `Woods Island adds hooks to ~/.claude/settings.json and ~/.codex/hooks.json. Other hooks and the notify program are preserved. For opencode, our woods-island.js plugin lives in ~/.config/opencode/plugins. Backups stay beside the changed files. Applies to new sessions.`,
+          `Поддерживаются Antigravity (~/.gemini/config/hooks.json), Claude Code (~/.claude/settings.json), Codex (~/.codex/hooks.json), opencode (плагин woods-island.js), Hermes и DeepSeek. Другие хуки сохраняются, резервные копии лежат рядом. Действует для новых сессий.`,
+          `Supports Antigravity (~/.gemini/config/hooks.json), Claude Code (~/.claude/settings.json), Codex (~/.codex/hooks.json), opencode (woods-island.js plugin), Hermes and DeepSeek. Existing hooks are preserved and backups stay beside changed files. Applies to new sessions.`,
         ),
       }),
       !e &&
@@ -4099,6 +4118,17 @@ function zt() {
                           onChange: (e) => H({ steamDownloads: e }),
                         }),
                       }),
+                      (0, U.jsx)(J, {
+                        title: n(`Загрузки Epic Games`, `Epic Games downloads`),
+                        hint: n(
+                          `Игры, которые качает Epic Games Launcher: прогресс и карточка завершения с кнопкой запуска`,
+                          `Games downloaded by Epic Games Launcher: progress and a completion card with a Launch button`,
+                        ),
+                        children: (0, U.jsx)(Y, {
+                          value: e.epicDownloads !== !1,
+                          onChange: (e) => H({ epicDownloads: e }),
+                        }),
+                      }),
                       (0, U.jsxs)(`div`, {
                         className: `flex flex-col gap-2 px-4 py-3`,
                         children: [
@@ -4420,6 +4450,7 @@ function zt() {
                           onChange: (e) => H({ pasteOnClick: e }),
                         }),
                       }),
+                      (0, U.jsx)(OcrSettings, { settings: e, save: H, Row: J }),
                       (0, U.jsx)(J, {
                         title: n(`Размер истории`, `History size`),
                         hint: n(`Закреплённые записи не считаются`, `Pinned items don't count`),
@@ -4644,6 +4675,17 @@ function zt() {
                         }),
                       }),
                       (0, U.jsx)(J, {
+                        title: n(`Разворачивать открытые приложения`, `Focus already-open apps`),
+                        hint: n(
+                          `Если программа уже запущена, клик по ярлыку выведет её окно вперёд (Shift+клик — новое окно)`,
+                          `If an app is already running, clicking its shortcut brings it forward (Shift+click opens a new window)`,
+                        ),
+                        children: (0, U.jsx)(Y, {
+                          value: e.launcherFocusExisting !== !1,
+                          onChange: (v) => H({ launcherFocusExisting: v }),
+                        }),
+                      }),
+                      (0, U.jsx)(J, {
                         title: n(`Погода`, `Weather`),
                         hint: n(
                           `Вкладка с прогнозом и температура в острове`,
@@ -4663,6 +4705,9 @@ function zt() {
                           (0,U.jsx)(IndicatorSettings,{settings:e,save:H,Row:J,Choice:X}),
                           (0, U.jsx)(PeripheralSettings, {
                             preferences: e, save: H, ru: n('ru', 'en') === 'ru', Row: J, Toggle: Y,
+                          }),
+                          (0, U.jsx)(LocalApiSettings, {
+                            settings: e, save: H, ru: n('ru', 'en') === 'ru', Row: J, Toggle: Y,
                           }),
                         ],
                       }),
@@ -4804,5 +4849,10 @@ function zt() {
   });
 }
 (0, Ae.createRoot)(document.getElementById(`root`)).render(
-  (0, U.jsx)(F.StrictMode, { children: (0, U.jsx)(u, { children: (0, U.jsx)(zt, {}) }) }),
+  (0, U.jsx)(F.StrictMode, {
+    children: (0, U.jsx)(ErrorBoundary, {
+      name: `settings-root`,
+      children: (0, U.jsx)(u, { children: (0, U.jsx)(zt, {}) }),
+    }),
+  }),
 );

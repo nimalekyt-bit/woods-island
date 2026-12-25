@@ -78,7 +78,7 @@ const FIXED_PEEK_SIZES: Readonly<Record<string, Size>> = {
   color: [380, 88], volume: [340, 46], device: [330, 56], layout: [110, 34], caps: [230, 40],
   mic: [420, 60], micMuted: [270, 52], cam: [330, 56], vpn: [380, 60], download: [420, 72],
   update: [400, 64], news: [410, 64], chat: [420, 60], reminder: [460, 68], timer: [400, 64],
-  weather: [330, 62], pro: [420, 62], dictated: [460, 68], error: [400, 64],
+  weather: [330, 62], pro: [420, 62], dictated: [460, 68], error: [400, 64], api: [420, 64],
 };
 export function peekSize(peek: PeekSizing): Size {
   switch (peek.kind) {

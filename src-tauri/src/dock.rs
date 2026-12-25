@@ -164,8 +164,7 @@ pub fn dock_layout(item_count: usize, scale: f64) -> (i32, i32, i32, i32, i32, i
 
 /// Keep the handle and the opened dock centered on the same point. Reserve the
 /// entire opened height when finding a slot so the handle never promises a blocked dock.
-fn dock_center(top: i32, bottom: i32, height: i32, avoid: Option<(i32, i32)>, gap: i32) -> Option<i32> {
-    let center = top + (bottom - top) / 2;
+fn dock_center(top: i32, bottom: i32, height: i32, avoid: Option<(i32, i32)>, gap: i32, center: i32) -> Option<i32> {
     let fit = |start, end| {
         let min = start + height / 2;
         let max = end - (height - height / 2);
@@ -184,18 +183,26 @@ struct DockPosition {
     center: i32,
 }
 
-fn dock_position(cfg: &DockConfig, item_count: usize, island: Option<RECT>) -> Option<DockPosition> {
+fn dock_position(
+    cfg: &DockConfig,
+    item_count: usize,
+    island: Option<RECT>,
+    open_slot: Option<DockPosition>,
+) -> Option<DockPosition> {
     let (width, height, ..) = dock_layout(item_count, cfg.scale);
     let gap = (12.0 * cfg.scale).round() as i32;
     let right = cfg.mon_left + cfg.mon_width;
-    [cfg.side, cfg.side.opposite()].into_iter().find_map(|side| {
+    let first_side = open_slot.map_or(cfg.side, |slot| slot.side);
+    [first_side, first_side.opposite()].into_iter().find_map(|side| {
         let range = match side {
             DockSide::Left => (cfg.mon_left, cfg.mon_left + width),
             DockSide::Right => (right - width, right),
         };
         let avoid = island.filter(|pill| pill.left - gap < range.1 && pill.right + gap > range.0)
             .map(|pill| (pill.top, pill.bottom));
-        dock_center(cfg.mon_top, cfg.mon_top + cfg.mon_height, height, avoid, gap)
+        let center = open_slot.filter(|slot| slot.side == side)
+            .map_or(cfg.mon_top + cfg.mon_height / 2, |slot| slot.center);
+        dock_center(cfg.mon_top, cfg.mon_top + cfg.mon_height, height, avoid, gap, center)
             .map(|center| DockPosition { side, center })
     })
 }
@@ -683,14 +690,21 @@ impl DockRuntime {
     unsafe fn refresh_position(&mut self) -> Option<DockPosition> {
         let next = if self.cfg.enabled && !self.cfg.fullscreen_hidden && !crate::placement::dragging() {
             let island = crate::win::WindowManager::screen_pill_bounds(HWND(self.cfg.island_hwnd as _));
-            dock_position(&self.cfg, self.cached.len(), island)
+            let open_slot = self.position.filter(|_| self.target_open || self.progress > 0.0);
+            dock_position(&self.cfg, self.cached.len(), island, open_slot)
         } else {
             None
         };
         if next != self.position {
+            self.position = next;
+            self.hovered = None;
+            self.pressed = None;
+            self.leave_since = None;
+            self.hide_tooltip();
+        }
+        if next.is_none() && (self.visible || self.target_open) {
             self.wait_for_edge_exit = self.target_open;
             self.hide_dock();
-            self.position = next;
         }
         next
     }
@@ -773,7 +787,12 @@ impl DockRuntime {
     }
 
     unsafe fn paint(&mut self) {
-        let Some(DockPosition { side, center }) = self.refresh_position() else { return; };
+        if let Some(position) = self.refresh_position() {
+            self.paint_at(position);
+        }
+    }
+
+    unsafe fn paint_at(&mut self, DockPosition { side, center }: DockPosition) {
         let eased = {
             let t = self.progress.clamp(0.0, 1.0);
             1.0 - (1.0 - t).powi(3)
@@ -843,8 +862,11 @@ impl DockRuntime {
         if !self.cfg.enabled || self.cfg.fullscreen_hidden {
             return;
         }
-        let Some(DockPosition { side, center }) = self.refresh_position() else { return; };
-        if !self.visible { self.paint(); }
+        let previous = self.position;
+        let Some(position @ DockPosition { side, center }) = self.refresh_position() else { return; };
+        if !self.visible || previous != Some(position) {
+            self.paint_at(position);
+        }
         if crate::win::WindowManager::passive_qa() { return; }
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_err() {
@@ -1153,6 +1175,12 @@ pub fn start(on_empty_click: Arc<dyn Fn() + Send + Sync>) {
                             let icons_changed =
                                 rt.cfg.items != next.items || (rt.cfg.scale - next.scale).abs() > 0.01;
                             let was_enabled = rt.cfg.enabled;
+                            if rt.cfg.side != next.side || rt.cfg.mon_left != next.mon_left
+                                || rt.cfg.mon_top != next.mon_top || rt.cfg.mon_width != next.mon_width
+                                || rt.cfg.mon_height != next.mon_height
+                            {
+                                rt.position = None;
+                            }
                             rt.cfg = next;
                             if icons_changed {
                                 rt.rebuild_icons();
@@ -1238,14 +1266,29 @@ mod tests {
         let cfg = DockConfig { side: DockSide::Right, mon_left: -1440, mon_width: 1440,
             mon_top: 35, mon_height: 910, ..Default::default() };
         let pill = RECT { left: -98, right: -14, top: 420, bottom: 560 };
-        let slot = dock_position(&cfg, 3, Some(pill)).unwrap();
+        let slot = dock_position(&cfg, 3, Some(pill), None).unwrap();
         assert_eq!(slot.side, DockSide::Right);
         let half = dock_layout(3, cfg.scale).1 / 2;
         assert!(slot.center + half <= pill.top - 12 || slot.center - half >= pill.bottom + 12);
-        assert_eq!(dock_position(&cfg, 10, Some(pill)).unwrap().side, DockSide::Left);
+        assert_eq!(dock_position(&cfg, 10, Some(pill), None).unwrap().side, DockSide::Left);
         let panel = RECT { left: -1440, ..pill };
-        assert!(dock_position(&cfg, 10, Some(panel)).is_none());
-        assert_eq!(dock_position(&cfg, 10, None).unwrap().center, cfg.mon_top + cfg.mon_height / 2);
+        assert!(dock_position(&cfg, 10, Some(panel), None).is_none());
+        assert_eq!(dock_position(&cfg, 10, None, None).unwrap().center, cfg.mon_top + cfg.mon_height / 2);
+    }
+
+    #[test]
+    fn open_dock_keeps_a_safe_slot_as_the_pill_resizes() {
+        let cfg = DockConfig {
+            side: DockSide::Right, mon_width: 1920, mon_height: 1032, ..Default::default()
+        };
+        let pill = RECT { left: 1868, right: 1920, top: 460, bottom: 580 };
+        let open = dock_position(&cfg, 5, Some(pill), None).unwrap();
+        assert_eq!(dock_position(&cfg, 5, None, Some(open)), Some(open));
+        let expanded = RECT { top: 370, ..pill };
+        let moved = dock_position(&cfg, 5, Some(expanded), Some(open)).unwrap();
+        assert_eq!(moved.side, open.side);
+        assert!(moved.center < open.center);
+        assert_eq!(dock_position(&cfg, 5, Some(pill), Some(moved)), Some(moved));
     }
 
     #[test]

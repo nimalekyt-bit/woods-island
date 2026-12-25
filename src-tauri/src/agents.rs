@@ -51,6 +51,7 @@ fn provider_dir(provider: &str) -> PathBuf {
         "codex" => "WOODS_ISLAND_CODEX_DIR",
         "hermes" => "WOODS_ISLAND_HERMES_DIR",
         "deepseek" => "WOODS_ISLAND_DEEPSEEK_DIR",
+        "antigravity" => "WOODS_ISLAND_ANTIGRAVITY_DIR",
         _ => "WOODS_ISLAND_OPENCODE_DIR",
     };
     if let Some(path) = std::env::var_os(variable) {
@@ -79,6 +80,7 @@ fn provider_dir(provider: &str) -> PathBuf {
         "codex" => home().join(".codex"),
         "hermes" => home().join(".hermes"),
         "deepseek" => home().join(".deepseek-harness"),
+        "antigravity" => home().join(".gemini").join("config"),
         _ => home().join(".config/opencode"),
     }
 }
@@ -224,7 +226,18 @@ pub fn connections() -> Value {
             .map(|config| hooks::status(&config, commands.as_ref(), &script_path(), CLAUDE_EVENTS))
             .unwrap_or("off")
     };
-    json!({"claude":claude,"codex":codex,"opencode":opencode,"hermes":hermes,"deepseek":deepseek})
+    let antigravity_dir = provider_dir("antigravity");
+    let antigravity_present = antigravity_dir.is_dir()
+        || home().join(".gemini").join("antigravity").is_dir();
+    let antigravity = if !antigravity_present {
+        "missing"
+    } else {
+        let commands = hook_commands("antigravity", hooks::ANTIGRAVITY_EVENTS).ok();
+        config_json(&antigravity_dir.join("hooks.json"))
+            .map(|config| hooks::antigravity_status(&config, commands.as_ref()))
+            .unwrap_or("off")
+    };
+    json!({"claude":claude,"codex":codex,"opencode":opencode,"hermes":hermes,"deepseek":deepseek,"antigravity":antigravity})
 }
 
 pub fn connect(agent: &str, on: bool, beside: bool) -> Result<Value, String> {
@@ -361,6 +374,27 @@ pub fn connect(agent: &str, on: bool, beside: bool) -> Result<Value, String> {
                 &script_path(),
                 agent,
             )?;
+            if config != before {
+                save_config(
+                    &path,
+                    &serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?,
+                )?;
+            }
+        }
+        "antigravity" => {
+            let folder = provider_dir("antigravity");
+            if on && !folder.is_dir() {
+                fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            }
+            let path = folder.join("hooks.json");
+            let mut config = config_json(&path)?;
+            let before = config.clone();
+            let commands = if on {
+                hook_commands("antigravity", hooks::ANTIGRAVITY_EVENTS)?
+            } else {
+                HashMap::new()
+            };
+            hooks::antigravity_mutate(&mut config, on, &commands)?;
             if config != before {
                 save_config(
                     &path,
@@ -589,7 +623,7 @@ pub fn start(app: AppHandle) {
                         if age <= ttl
                             && ["working", "waiting", "done", "error"]
                                 .contains(&event["state"].as_str().unwrap_or(""))
-                            && ["claude", "codex", "opencode"]
+                            && ["claude", "codex", "opencode", "hermes", "deepseek", "antigravity"]
                                 .contains(&event["agent"].as_str().unwrap_or(""))
                         {
                             live.push(event.clone());

@@ -93,6 +93,39 @@ fn options(settings: &Value, date: NaiveDate) -> Options {
         },
     }
 }
+fn app_excluded_from_snow(settings: &Value) -> bool {
+    let custom = settings["snowHideForApps"].as_array();
+    let follow_hide = settings["snowFollowHideApps"].as_bool().unwrap_or(true);
+    let hide = follow_hide.then(|| settings["hideForApps"].as_array()).flatten();
+    let has_any = custom.is_some_and(|a| !a.is_empty()) || hide.is_some_and(|a| !a.is_empty());
+    if !has_any {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    let Some(exe) = crate::system::process_name(pid) else {
+        return false;
+    };
+    let matches = |list: Option<&Vec<Value>>| {
+        list.is_some_and(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|name| !name.is_empty() && name.eq_ignore_ascii_case(&exe))
+        })
+    };
+    matches(custom) || matches(hide)
+}
+
 fn monitor(settings: &Value, active: Option<&str>) -> Result<Geometry, String> {
     let name = active.unwrap_or_else(|| settings["monitor"].as_str().unwrap_or_default());
     surface_monitor::selected(name)
@@ -191,6 +224,8 @@ fn apply(service: &Service) {
         "tucked"
     } else if explicitly_hidden {
         "hidden"
+    } else if app_excluded_from_snow(&settings) {
+        "app"
     } else {
         "enabled"
     };

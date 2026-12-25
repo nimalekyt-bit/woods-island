@@ -343,15 +343,21 @@
   display: grid;
   height: 100%;
   min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(96px, 1fr) 48px 76px;
   gap: 10px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 [data-control-grid] {
   min-height: 96px;
+  min-width: 0;
+  width: 100%;
 }
 [data-control-grid] [data-control] {
   min-height: 96px;
+  min-width: 0;
+  overflow: hidden;
 }
 .wi-controls-strip {
   display: flex;

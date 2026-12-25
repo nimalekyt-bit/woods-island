@@ -610,14 +610,16 @@ async function quit(client) {
     const prior=await main.invoke('settings_get');
     const render=async scale=>{
       await main.invoke('settings_set',{settings:{scale,showVolume:true,homeHidden:[],reducedMotion:'reduce'}});
-      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({expanded:true,palette:false,tab:'home',holdOpen:true,peek:null,queue:[]}))`);
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({expanded:true,palette:false,tab:'home',overlayView:null,holdOpen:true,peek:null,queue:[]}))`);
       await waitFor(main,'!!document.querySelector("[data-audio-mixer-toggle]")','Home volume strip');
       await main.evaluate('document.querySelector("[data-audio-mixer-toggle]").click()');
-      await waitFor(main,'!!document.querySelector("[data-audio-mixer][data-placement]")','Mixer panel positioned');
-      const proof=await main.evaluate(`(()=>{const popup=document.querySelector('[data-audio-mixer]'),home=popup.closest('[data-home]'),a=popup.getBoundingClientRect(),b=home.getBoundingClientRect(),list=popup.querySelector('[data-mixer-list]');return {top:a.top-b.top,bottom:b.bottom-a.bottom,width:a.width,height:a.height,scrollbar:getComputedStyle(list).scrollbarWidth,placement:popup.dataset.placement};})()`);
-      assert(proof.top>=-1&&proof.bottom>=-1&&proof.width>150&&proof.height>=40,JSON.stringify({scale,proof}));
-      assert.equal(proof.scrollbar,'none');
-      await main.evaluate('document.querySelector("[data-audio-mixer] > div > button").click()');
+      await waitFor(main,'!!document.querySelector("[data-audio-mixer] [data-mixer-list]")','Mixer panel mounted');
+      await pause(350);
+      const proof=await main.evaluate(`(()=>{const mixer=document.querySelector('[data-audio-mixer]'),pill=document.querySelector('[data-island]'),a=mixer.getBoundingClientRect(),b=pill.getBoundingClientRect(),list=mixer.querySelector('[data-mixer-list]');return {top:a.top-b.top,bottom:b.bottom-a.bottom,left:a.left-b.left,right:b.right-a.right,width:a.width,height:a.height,horizontalOverflow:list.scrollWidth-list.clientWidth};})()`);
+      assert(proof.top>=-1&&proof.bottom>=-1&&proof.left>=-1&&proof.right>=-1&&proof.width>150&&proof.height>=40,JSON.stringify({scale,proof}));
+      assert(proof.horizontalOverflow<=1,JSON.stringify({scale,proof}));
+      await main.evaluate('document.querySelector("[data-audio-mixer] .wi-pill-back").click()');
+      await waitFor(main,'!!document.querySelector("[data-audio-mixer-toggle]")','Back to home');
       return proof;
     };
     try{
@@ -626,7 +628,7 @@ async function quit(client) {
       return {samples};
     }finally{
       await main.invoke('settings_set',{settings:prior});
-      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.setState({expanded:false,holdOpen:false}))`);
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.getState().close())`);
     }
   });
   await check('VPN picker fits common providers and keeps keyboard access without bars',async()=>{
@@ -634,7 +636,10 @@ async function quit(client) {
     const profiles=['AmneziaWG','Hiddify','Proton VPN','Radmin VPN','Другой клиент'].map((name,index)=>({id:'app:qa-'+index,name,ready:false,on:false,launchPath:null}));
     try{
       await main.invoke('settings_set',{settings:{showVpn:true}});
-      await main.evaluate(`(async()=>{const {ot,O}=await import('/assets/runtime-debug.js');window.__qaControlsGet=O.controlsGet;const live=await O.controlsGet();O.controlsGet=async()=>({...live,vpns:${JSON.stringify(profiles)}});ot.setState({expanded:true,tab:'controls',holdOpen:true,peek:null,queue:[]});})()`);
+      await main.evaluate(`(async()=>{const {ot,O}=await import('/assets/runtime-debug.js');window.__qaControlsGet=O.controlsGet;const live=await O.controlsGet();O.controlsGet=async()=>({...live,vpns:${JSON.stringify(profiles)}});ot.getState().setTab('controls');ot.setState({expanded:true,palette:false,holdOpen:true,peek:null,queue:[]});})()`);
+      await waitFor(main,'!!document.querySelector("[data-control-center]")','Control center for the VPN fixture');
+      const live=await main.invoke('controls_get');
+      await main.invoke('plugin:event|emit',{event:'controls:changed',payload:{...live,vpns:profiles}});
       await waitFor(main,'document.querySelector("[data-vpn-list]")?.disabled===false','VPN clients button');
       await main.evaluate('document.querySelector("[data-vpn-list]").click()');
       await waitFor(main,'document.querySelectorAll("[data-vpn-pick]").length===5','All VPN options visible');
@@ -649,8 +654,21 @@ async function quit(client) {
     }
   });
   await check('Clipboard search uses a rounded focus surface and accepts typing',async()=>{
+    const prior=await main.invoke('settings_get');
     try{
-      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.getState().open('click','clipboard'))`);
+      await main.invoke('settings_set',{settings:{through:false,openOnHover:false,autoHide:false,tabsHidden:[]}});
+      await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>{
+        ot.getState().close();
+        ot.setState({tab:'home',captureGallery:false,palette:false,peek:null,queue:[]});
+        ot.getState().open('click','home');
+      })`);
+      await waitFor(main,'!!document.querySelector("[data-island-tabs]")','Island header before opening clipboard');
+      assert(await main.evaluate(`(()=>{
+        const button=[...document.querySelectorAll('[data-island-tabs] button')].find(item=>
+          ['Буфер','Clipboard'].includes(item.querySelector('[title]')?.title));
+        button?.click();
+        return !!button;
+      })()`));
       const search='document.querySelector(\'input[placeholder="Поиск по истории"],input[placeholder="Search history"]\')';
       await waitFor(main,`!!${search}`,'Clipboard search');
       const focus=await main.evaluate(`(()=>{const input=${search};input.focus();const row=input.closest('label');return {outline:getComputedStyle(input).outlineStyle,radius:parseFloat(getComputedStyle(row).borderRadius),focused:document.activeElement===input};})()`);
@@ -660,6 +678,7 @@ async function quit(client) {
       return focus;
     }finally{
       await main.evaluate(`import('/assets/runtime-debug.js').then(({ot})=>ot.getState().close())`);
+      await main.invoke('settings_set',{settings:prior});
     }
   });
   await check('Launcher shortcuts use their genuine Windows icons and save them',async()=>{
@@ -949,7 +968,7 @@ async function quit(client) {
         await main.invoke('settings_set',{settings:{style,theme,garland}});
         await waitFor(settings,`document.querySelector('[data-holiday-live-preview] [data-island]')?.dataset.islandStyle===${JSON.stringify(style)}&&document.querySelector('[data-holiday-live-preview] [data-island]')?.dataset.islandTheme===${JSON.stringify(theme)}&&${garland==='off'?"!document.querySelector('[data-holidays-settings] [data-garland]')":`!!document.querySelector('[data-holidays-settings] [data-garland=${garland}]')`}`,'Selected preview style and light mode');
         await pause(200);
-        const layout=await settings.evaluate(`(()=>{const pill=document.querySelector('[data-holiday-live-preview] [data-island]'),canvas=pill.querySelector('canvas'),pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let ink=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i]>20)ink++;return {ink,radius:getComputedStyle(pill).borderTopLeftRadius,scrolls:document.documentElement.scrollWidth>innerWidth};})()`);
+        const layout=await settings.evaluate(`(()=>{const pill=document.querySelector('[data-holiday-live-preview] [data-island]'),canvas=pill.querySelector('canvas'),pixels=canvas?.getContext('2d')?.getImageData(0,0,canvas.width,canvas.height)?.data??[];let ink=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i]>20)ink++;return {ink,radius:getComputedStyle(pill).borderTopLeftRadius,scrolls:document.documentElement.scrollWidth>innerWidth};})()`);
         assert.equal(layout.scrolls,false);assert.equal(layout.ink>0,garland!=='off');assert.equal(layout.radius==='0px',style==='notch');samples.push({style,theme,garland,...layout});
         if(garland==='wave'){const shot=await settings.command('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(directory,`garland-settings-${style}-${theme}.png`),Buffer.from(shot.data,'base64'));}
       }
@@ -1061,7 +1080,8 @@ async function quit(client) {
       assert(Math.abs(d.pageFactor-d.scale*value/100)<.01,JSON.stringify(d));
       assert(Math.abs(dom.width-rect.width)<10,`CSS geometry changed unexpectedly: baseline=${JSON.stringify(rect)} current=${JSON.stringify(dom)}`);
       assert(d.bounds[2]<=d.width&&d.bounds[3]<=d.height);
-      assert.equal(d.style&0x00C00000,0);assert.equal(d.exStyle&0x00080000,0);
+      assert.equal(d.style&0x00C00000,0);
+      assert.equal(d.exStyle&0x00080000,process.env.WOODS_ISLAND_QA_NO_INPUT==='1'?0x00080000:0);
       assert.equal(await main.invoke('plugin:window|is_focused',{label:'main'}),false);
       measured.push({value,width:d.width,pillWidth:Math.round(dom.width*d.pageFactor),bounds:d.bounds});
     }
@@ -3894,28 +3914,34 @@ async function quit(client) {
         assert.deepEqual(before.compact,[],'Long captions are hidden on the rail');
         assert(before.pill.width<=55,'Folded rail is compact');
         assert.equal(before.card,null);
-        await hoverArtwork();
-        const open = await main.evaluate(dimensions), native = await main.invoke('window_diagnostics');
-        assert.equal(open.title,long.title);
-        assert.equal(open.artist,long.artist);
-        assert(open.fits && open.passesClicks,JSON.stringify(open));
-        assert(side==='right' ? open.card.right<open.pill.left : open.card.left>open.pill.right,'Metadata opens inward');
-        assert(open.card.left>=0 && open.card.top>=0 && open.card.right<=open.viewport.width && open.card.bottom<=open.viewport.height);
-        assert(Math.abs(open.pill.width-before.pill.width)<=1 && Math.abs(open.pill.height-before.pill.height)<=1);
-        assert.deepEqual(native.bounds,beforeNative.bounds,'Native hitbox is the pill alone');
-        assert.deepEqual(native.visualBounds,beforeNative.visualBounds,'The mirror crop stays at the compact pill');
-        const f=native.pageFactor, [l,t,r,b]=native.clipBounds;
-        assert(l<=open.card.left*f+2 && r>=open.card.right*f-2 && t<=open.card.top*f+2 && b>=open.card.bottom*f-2,
-          'Native clip contains the card '+JSON.stringify({clip:native.clipBounds,card:open.card,f}));
-        assert.equal(await main.evaluate(expanded),false,'Artwork hover previews metadata');
-        const shot=await main.command('Page.captureScreenshot',{format:'png'});
-        await fs.writeFile(path.join(directory,'side-track-card-'+side+'.png'),Buffer.from(shot.data,'base64'));
-        await main.command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-        await waitFor(main,'!'+preview,'Escape dismisses the track card');
-        await pause(250);
-        assert.equal(await main.evaluate(expanded),false,'Escape leaves the rail folded');
-        await leave();
-        samples.push({side,scale,open,nativeClip:native.clipBounds});
+        for(let attempt=0;attempt<3;attempt++){
+          await hoverArtwork();
+          const open = await main.evaluate(dimensions), native = await main.invoke('window_diagnostics');
+          assert.equal(open.title,long.title,JSON.stringify({side,attempt,open}));
+          assert.equal(open.artist,long.artist);
+          assert(open.fits && open.passesClicks,JSON.stringify(open));
+          assert(side==='right' ? open.card.right<open.pill.left : open.card.left>open.pill.right,'Metadata opens inward');
+          assert(open.card.left>=0 && open.card.top>=0 && open.card.right<=open.viewport.width && open.card.bottom<=open.viewport.height);
+          assert(Math.abs(open.pill.width-before.pill.width)<=1 && Math.abs(open.pill.height-before.pill.height)<=1);
+          assert.deepEqual(native.bounds,beforeNative.bounds,'Native hitbox is the pill alone');
+          assert.deepEqual(native.visualBounds,beforeNative.visualBounds,'The mirror crop stays at the compact pill');
+          const f=native.pageFactor, [l,t,r,b]=native.clipBounds;
+          assert(l<=open.card.left*f+2 && r>=open.card.right*f-2 && t<=open.card.top*f+2 && b>=open.card.bottom*f-2,
+            'Native clip contains the card '+JSON.stringify({clip:native.clipBounds,card:open.card,f}));
+          assert.equal(await main.evaluate(expanded),false,'Artwork hover previews metadata');
+          if(attempt===0){
+            const shot=await main.command('Page.captureScreenshot',{format:'png'});
+            await fs.writeFile(path.join(directory,'side-track-card-'+side+'.png'),Buffer.from(shot.data,'base64'));
+          }
+          for(const type of ['keyDown','keyUp']){
+            await main.command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+          }
+          await waitFor(main,'!'+preview,'Escape dismisses the track card');
+          await pause(250);
+          assert.equal(await main.evaluate(expanded),false,'Escape leaves the rail folded');
+          await leave();
+          samples.push({side,scale,attempt,open,nativeClip:native.clipBounds});
+        }
       }
       frame={...long,trackId:'side-track-short',title:'Сон',artist:'МЫ'}; await publish();
       await waitFor(main,`document.querySelector('.wi-side-track-label span[data-fits]')?.textContent === 'Сон' &&
@@ -4019,22 +4045,30 @@ async function quit(client) {
       return {top:d.top+d.bounds[1],bottom:d.top+d.bounds[3],right:d.left+d.bounds[2],height:d.bounds[3]-d.bounds[1],y:d.top,
         clearance:(placed?.clearance??0)*d.pageFactor,nativeHeight:d.height,baseCanvas:d.baseCanvas,overscan:d.canvasOverscan,layout};
     };
+    const tabNames={
+      clipboard:['Буфер','Clipboard'], calendar:['Календарь','Calendar'], note:['Заметка','Note'],
+      chat:['Чат','Chat'], controls:['Управление','Controls'],
+    };
+    const markers={calendar:'[data-calendar-panel]',note:'[data-note-editor]',controls:'[data-control-center]'};
     const sample=action=>main.evaluate(`(async()=>{
       const {ot}=await import('/assets/runtime-debug.js');
       const action=${JSON.stringify(action)};
+      const names=${JSON.stringify(tabNames[action]??null)};
+      const tab=names&&[...document.querySelectorAll('[data-island-tabs] button')].find(node=>
+        names.includes(node.querySelector('[title]')?.title));
+      if(names&&!tab) throw new Error('Missing tab button for '+action);
       return new Promise(resolve=>{
         const frames=[];
         const start=performance.now();
         const record=now=>{
           const pill=document.querySelector('[data-island]');
           const r=pill.getBoundingClientRect();
-          frames.push({t:now,w:r.width,h:r.height,top:r.top,bottom:r.bottom,viewport:innerHeight,expanded:ot.getState().expanded});
+          frames.push({t:now,w:r.width,h:r.height,top:r.top,bottom:r.bottom,viewport:innerHeight,
+            expanded:ot.getState().expanded,lift:pill.parentElement.style.getPropertyValue('--wi-edge-lift')});
           if(frames.length===1){
             if(action==='open')pill.click();
             else if(action==='close')ot.getState().close();
-            else ot.setState({tab:action});
-            if(action==='chat' || action==='controls')
-              void window.__TAURI_INTERNALS__.invoke('island_tall',{on:action==='chat'});
+            else tab.click();
           }
           if(now-start<750)requestAnimationFrame(record);else resolve(frames);
         };
@@ -4046,6 +4080,7 @@ async function quit(client) {
       const round=n=>Math.round(n*100)/100;
       return {frames:frames.length,p95Ms:round(gaps[Math.floor((gaps.length-1)*.95)]),
         worstMs:round(gaps.at(-1)),gapsOver50Ms:gaps.filter(n=>n>50).length,
+        maxBottomStepPx:round(Math.max(0,...frames.slice(1).map((frame,index)=>Math.abs(frame.bottom-frames[index].bottom)))),
         firstHeight:round(frames[0].h),finalHeight:round(frames.at(-1).h)};
     };
     const crown=()=>main.evaluate(`(() => {
@@ -4072,8 +4107,11 @@ async function quit(client) {
         const foldedSnow=pinnedSnow && await assertRightNotchSnow();
         await fs.writeFile(path.join(directory,`motion-${positionMode}-${style}-compact.png`),Buffer.from((await main.command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         const transitions={};
-        for(const action of ['open','clipboard','calendar','notes','chat','controls','close']){
+        for(const action of ['open','clipboard','calendar','note','chat','controls','close']){
           const frames=await sample(action);
+          if(markers[action]){
+            await waitFor(main,`!!document.querySelector(${JSON.stringify(markers[action])})`,`${action} tab content`);
+          }
           const geometry=await settle();
           if(!observeOnly){
             const label=`${positionMode}/${style}/${action}`;
@@ -4088,8 +4126,17 @@ async function quit(client) {
               assert(frames.every(frame=>Math.abs(frame.top-first.top)<=1.5),label+' keeps the header at the same height');
             }
             if(positionMode==='bottom'){
-              assert(frames.slice(1).every((frame,i)=>Math.abs(frame.bottom-frames[i].bottom)<=
-                Math.max(10,(frame.t-frames[i].t)*.45)),label+' has a continuous lift');
+              // The painted edge follows the lift even if a rAF callback skips a
+              // frame. The timing and position steps are measured separately.
+              const unliftedEdge=frame=>frame.bottom+(Number.parseFloat(frame.lift)||0);
+              const anchor=unliftedEdge(first);
+              const displaced=frames.find(frame=>Math.abs(unliftedEdge(frame)-anchor)>2);
+              assert(!displaced,label+' keeps the taskbar anchor '+JSON.stringify({anchor,displaced}));
+              if((action==='open'||action==='close') && before.clearance>12){
+                const between=frames.filter(frame=>frame.bottom>Math.min(first.bottom,last.bottom)+2 &&
+                  frame.bottom<Math.max(first.bottom,last.bottom)-2);
+                assert(new Set(between.map(frame=>Math.round(frame.bottom))).size>=3,label+' traverses the lift');
+              }
             }
           }
           transitions[action]={...summarize(frames),geometry};

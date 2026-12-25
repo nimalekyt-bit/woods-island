@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use windows::Win32::Foundation::HWND;
 
 pub(crate) fn shelf_snapshot(state: &AppState) -> Vec<Value> {
@@ -158,14 +158,19 @@ pub fn launcher_list(state: tauri::State<'_, Arc<AppState>>) -> Vec<Value> {
 }
 
 #[tauri::command]
-pub async fn launcher_pick_paths(app: AppHandle) -> Result<Vec<String>, String> {
-    let owner = app
-        .get_window("main")
-        .and_then(|window| window.hwnd().ok())
-        .map_or(0, |hwnd| hwnd.0 as isize);
-    tauri::async_runtime::spawn_blocking(move || system::pick_files_for(HWND(owner as _), true))
-        .await
-        .map_err(|error| error.to_string())?
+pub async fn launcher_pick_paths() -> Result<Vec<String>, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("woods-launcher-dialog".into())
+        .spawn(move || {
+            let _ = tx.send(system::pick_files_for(HWND::default(), true));
+        })
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "File dialog thread closed".to_owned())?
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -180,14 +185,24 @@ pub async fn launcher_add(
             .into_iter()
             .map(|path| {
                 let mut value = system::app_item(&path)?;
-                value["icon"] = json!(system::icon(&path));
+                let mut icon = system::icon(&path);
+                if icon.is_none() && path.to_ascii_lowercase().ends_with(".url") {
+                    if let (Some(url_str), _, _) = system::parse_url_shortcut(&path) {
+                        if let Ok(parsed) = reqwest::Url::parse(&url_str) {
+                            if let Some(fav) = launcher_icons::favicon_url(&parsed) {
+                                icon = Some(fav.to_string());
+                            }
+                        }
+                    }
+                }
+                value["icon"] = json!(icon);
                 Ok(value)
             })
             .collect::<Result<Vec<_>, String>>()
     })
     .await
     .map_err(|e| e.to_string())??;
-    launcher::update_items(&app, &state, |items| {
+    let updated = launcher::update_items(&app, &state, |items| {
         let mut keys = items
             .iter()
             .filter_map(|item| item["path"].as_str().map(launcher::path_key))
@@ -202,7 +217,9 @@ pub async fn launcher_add(
             }
         }
         Ok(())
-    })
+    })?;
+    launcher::queue_site_icons(&app, &updated);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -290,23 +307,83 @@ pub fn launcher_reorder(
 #[tauri::command]
 pub fn launcher_launch(
     id: Option<String>,
+    force_new: Option<bool>,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<bool, String> {
     let id = id.ok_or("Item ID is required")?;
     let item = state
         .launcher_items
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|i| i["id"] == json!(id))
         .cloned()
         .ok_or("Launcher item no longer exists")?;
-    system::open_path(
-        item["path"].as_str().ok_or("Invalid launcher path")?,
-        false,
-        false,
-    )
-    .map(|_| true)
+    let path = item["path"].as_str().ok_or("Invalid launcher path")?;
+    let focus_existing = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())["launcherFocusExisting"]
+        .as_bool()
+        .unwrap_or(true);
+    if !force_new.unwrap_or(false) && focus_existing && system::focus_existing_app(path) {
+        return Ok(true);
+    }
+    system::open_path(path, false, false).map(|_| true)
+}
+
+#[tauri::command]
+pub fn launcher_launch_admin(
+    id: Option<String>,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<bool, String> {
+    let id = id.ok_or("Item ID is required")?;
+    let item = state
+        .launcher_items
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|i| i["id"] == json!(id))
+        .cloned()
+        .ok_or("Launcher item no longer exists")?;
+    let path = item["path"].as_str().ok_or("Invalid launcher path")?;
+    system::open_path_as_admin(path).map(|_| true)
+}
+
+#[tauri::command]
+pub fn launcher_edit_item(
+    id: Option<String>,
+    name: Option<String>,
+    icon: Option<Value>,
+    app: AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<Value>, String> {
+    let id = id.ok_or("Item ID is required")?;
+    let updated = launcher::update_items(&app, &state, |items| {
+        let item = items
+            .iter_mut()
+            .find(|item| item["id"] == id)
+            .ok_or("Launcher item no longer exists")?;
+        if let Some(next_name) = name.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            item["name"] = json!(next_name);
+        }
+        if let Some(icon_spec) = icon {
+            match icon_spec["kind"].as_str().unwrap_or("keep") {
+                "image" => {
+                    if let Some(val) = icon_spec["value"].as_str().filter(|s| s.starts_with("data:image/")) {
+                        item["icon"] = json!(val);
+                    }
+                }
+                "auto" => {
+                    let next_icon = item["path"].as_str().and_then(system::icon);
+                    item["icon"] = json!(next_icon);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    })?;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -316,13 +393,26 @@ pub fn launcher_link_icon(link: Option<String>) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn launcher_pick_icon() -> Result<Option<String>, String> {
-    let paths = system::pick_files()?;
-    let Some(path) = paths.first() else {
-        return Ok(None);
-    };
-    let image = image::open(path).map_err(|e| e.to_string())?.into_rgba8();
-    capture::data_url(&image).map(Some)
+pub async fn launcher_pick_icon() -> Result<Option<String>, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("woods-icon-dialog".into())
+        .spawn(move || {
+            let _ = tx.send((|| {
+                let paths = system::pick_files()?;
+                let Some(path) = paths.first() else {
+                    return Ok(None);
+                };
+                let image = image::open(path).map_err(|e| e.to_string())?.into_rgba8();
+                capture::data_url(&image).map(Some)
+            })());
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "File dialog thread closed".to_owned())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

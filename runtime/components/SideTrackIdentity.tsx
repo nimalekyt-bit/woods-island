@@ -23,7 +23,7 @@ function SideTrackCard({ anchor, owner, side, reduced, title, artist, lyric, art
   React.useLayoutEffect(() => {
     const node = card.current;
     if (!node) return;
-    const reservePaint = (width?: number) => {
+    const reservePaint = (width?: number, rect?: DOMRect) => {
       if (width === undefined) {
         if (node.dataset.previewWidth === undefined) return;
         delete node.dataset.previewWidth;
@@ -32,13 +32,13 @@ function SideTrackCard({ anchor, owner, side, reduced, title, artist, lyric, art
         if (node.dataset.previewWidth === next) return;
         node.dataset.previewWidth = next;
       }
-      window.dispatchEvent(new Event(SIDE_TRACK_RECT));
+      window.dispatchEvent(new CustomEvent(SIDE_TRACK_RECT, { detail: { owner, rect } }));
     };
     const place = () => {
       const pill = owner.getBoundingClientRect();
       const sx = pill.width / owner.offsetWidth, sy = pill.height / owner.offsetHeight;
       if (!(sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))) {
-        reservePaint();
+        reservePaint(undefined, pill);
         return;
       }
       const space = side === 'left' ? window.innerWidth - pill.right : pill.left;
@@ -46,7 +46,7 @@ function SideTrackCard({ anchor, owner, side, reduced, title, artist, lyric, art
       const top = Math.max(12, pill.top - 9 * sy);
       const bottom = Math.min(window.innerHeight - 12, pill.bottom + 9 * sy);
       if (width < 124 || bottom - top < 48 * sy) {
-        reservePaint();
+        reservePaint(undefined, pill);
         return;
       }
       node.style.width = width + 'px';
@@ -56,7 +56,7 @@ function SideTrackCard({ anchor, owner, side, reduced, title, artist, lyric, art
       const centered = art.top + (art.height - height) / 2;
       const y = Math.max(top, Math.min(centered, bottom - height));
       node.style.top = (y - pill.top) / sy + 'px';
-      reservePaint(Math.ceil((width + PREVIEW_EDGE_GAP + 13) * sx));
+      reservePaint(Math.ceil((width + PREVIEW_EDGE_GAP + 13) * sx), pill);
     };
     place();
     const observer = new ResizeObserver(place);
